@@ -191,3 +191,18 @@ class TestUploadValidation:
         stored_name = ImportJob.objects.get().original_file_name
         assert len(stored_name) == 255
         assert stored_name.endswith(".xlsx")
+
+
+class TestRowsBeyondDatabaseLimits:
+    def test_are_reported_as_row_errors_instead_of_failing_the_job(self) -> None:
+        huge_line = row("ORD-HUGE", datetime(2026, 1, 1), "new", ANNA, PHONE, 20_000_000, 50_000)
+        long_email = row(
+            "ORD-MAIL", datetime(2026, 1, 1), "new", ("C-9", "Ира", "a" * 64 + "@" + "b" * 63 + "."
+            + "c" * 63 + "." + "d" * 59 + ".com", ""), PHONE, 1, 100,
+        )  # fmt: skip
+
+        job = run(build_xlsx([*dataset.ORD_1, huge_line, long_email]))
+
+        assert job.status == ImportJobStatus.COMPLETED
+        assert (job.imported_rows, job.failed_rows) == (2, 2)
+        assert list(Order.objects.values_list("number", flat=True)) == ["ORD-1"]

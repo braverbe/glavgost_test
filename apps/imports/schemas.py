@@ -12,6 +12,7 @@ from typing import Annotated, Any, Final
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import validate_email
+from django.db import models
 from pydantic import (
     AfterValidator,
     BaseModel,
@@ -20,12 +21,16 @@ from pydantic import (
     Field,
     StringConstraints,
     ValidationError,
+    ValidationInfo,
+    field_validator,
 )
 from pydantic_core import ErrorDetails, PydanticCustomError
 
+from apps.catalog.models import Category, Product
+from apps.customers.models import Customer
 from apps.imports.exceptions import InvalidHeaderError
 from apps.imports.readers.base import RawRow, is_blank
-from apps.orders.models import OrderStatus
+from apps.orders.models import Order, OrderItem, OrderStatus
 
 # ------------------------------------------------------------------------------ columns
 
@@ -168,11 +173,38 @@ def _validate_email(value: str) -> str:
     return value
 
 
-Identifier = Annotated[
-    str, BeforeValidator(_to_identifier), StringConstraints(min_length=1, max_length=64)
-]
-Text = Annotated[str, StringConstraints(min_length=1, max_length=255)]
-OptionalText = Annotated[str, StringConstraints(max_length=255)]
+# ---------------------------------------------------------------- limits of DB columns
+# Лимиты берутся из полей моделей, а не дублируются числами: строка, прошедшая схему,
+# гарантированно помещается в таблицы. Иначе одна такая строка роняет весь чанк ошибкой БД
+# вместо понятной ошибки строки.
+
+
+def _max_length(model: type[models.Model], field_name: str) -> int:
+    field = model._meta.get_field(field_name)
+    if not isinstance(field, models.Field) or field.max_length is None:
+        raise TypeError(f"{model.__name__}.{field_name}: у поля нет max_length")
+    return field.max_length
+
+
+def _decimal_field(model: type[models.Model], field_name: str) -> models.DecimalField[Any, Any]:
+    field = model._meta.get_field(field_name)
+    target = field.output_field if isinstance(field, models.GeneratedField) else field
+    if not isinstance(target, models.DecimalField) or target.max_digits is None:
+        raise TypeError(f"{model.__name__}.{field_name}: ожидается DecimalField с max_digits")
+    return target
+
+
+_UNIT_PRICE: Final = _decimal_field(OrderItem, "unit_price")
+_LINE_TOTAL: Final = _decimal_field(OrderItem, "total_price")
+#: Наибольшая сумма позиции, которая помещается в `OrderItem.total_price`.
+MAX_LINE_TOTAL: Final = Decimal(10) ** (
+    (_LINE_TOTAL.max_digits or 0) - _LINE_TOTAL.decimal_places
+) - Decimal(1).scaleb(-_LINE_TOTAL.decimal_places)
+#: `PositiveIntegerField` в PostgreSQL — `integer`.
+MAX_QUANTITY: Final = 2_147_483_647
+
+Identifier = Annotated[str, BeforeValidator(_to_identifier), StringConstraints(min_length=1)]
+RequiredText = Annotated[str, StringConstraints(min_length=1)]
 
 
 class OrderRow(BaseModel):
@@ -180,20 +212,34 @@ class OrderRow(BaseModel):
 
     model_config = ConfigDict(frozen=True, str_strip_whitespace=True, coerce_numbers_to_str=True)
 
-    order_number: Identifier
+    order_number: Identifier = Field(max_length=_max_length(Order, "number"))
     ordered_at: Annotated[datetime, BeforeValidator(_to_aware_datetime)]
     status: Annotated[OrderStatus, BeforeValidator(_to_status)]
-    customer_id: Identifier
-    customer_name: Text
-    customer_email: Annotated[OptionalText, AfterValidator(_validate_email)] = ""
-    customer_city: OptionalText = ""
-    product_sku: Identifier
-    product_name: Text
-    category: Text
-    quantity: Annotated[int, BeforeValidator(_to_integer), Field(gt=0, le=2_147_483_647)]
-    unit_price: Annotated[
-        Decimal, BeforeValidator(_to_decimal), Field(ge=0, max_digits=12, decimal_places=2)
-    ]
+    customer_id: Identifier = Field(max_length=_max_length(Customer, "external_id"))
+    customer_name: RequiredText = Field(max_length=_max_length(Customer, "name"))
+    customer_email: Annotated[str, AfterValidator(_validate_email)] = Field(
+        "", max_length=_max_length(Customer, "email")
+    )
+    customer_city: str = Field("", max_length=_max_length(Customer, "city"))
+    product_sku: Identifier = Field(max_length=_max_length(Product, "sku"))
+    product_name: RequiredText = Field(max_length=_max_length(Product, "name"))
+    category: RequiredText = Field(max_length=_max_length(Category, "name"))
+    quantity: Annotated[int, BeforeValidator(_to_integer)] = Field(gt=0, le=MAX_QUANTITY)
+    unit_price: Annotated[Decimal, BeforeValidator(_to_decimal)] = Field(
+        ge=0, max_digits=_UNIT_PRICE.max_digits, decimal_places=_UNIT_PRICE.decimal_places
+    )
+
+    @field_validator("unit_price")
+    @classmethod
+    def _line_total_fits_database(cls, unit_price: Decimal, info: ValidationInfo) -> Decimal:
+        quantity = info.data.get("quantity")  # нет — значит, количество уже с ошибкой
+        if quantity is not None and quantity * unit_price > MAX_LINE_TOTAL:
+            raise PydanticCustomError(
+                "line_total_too_large",
+                "Сумма позиции (количество × цена) больше {max_total}.",
+                {"max_total": str(MAX_LINE_TOTAL)},
+            )
+        return unit_price
 
 
 # ------------------------------------------------------------------------------ errors

@@ -167,3 +167,53 @@ class TestErrorReporting:
         assert isinstance(result, RowError)
         assert result.row_number == 7
         assert "unit_price" in result.errors
+
+
+def email_of_length(length: int) -> str:
+    """Корректный по синтаксису email заданной длины (метки домена ≤ 63 символов)."""
+    local = "a" * 64
+    labels: list[str] = []
+    remaining = length - len(local) - 1 - len(".com")
+    while remaining > 0:
+        label = min(remaining, 63)
+        if remaining - label == 1:  # не оставлять «хвост» из одной точки
+            label -= 1
+        labels.append("b" * label)
+        remaining -= label + 1
+    email = f"{local}@{'.'.join(labels)}.com"
+    assert len(email) == length, len(email)
+    return email
+
+
+class TestDatabaseLimits:
+    """Схема пропускает ровно то, что помещается в колонки БД: иначе одна строка
+    роняет весь импорт ошибкой БД вместо ошибки строки (замечания 1 и 2 ревью)."""
+
+    @pytest.mark.parametrize(
+        ("field", "max_length"),
+        [
+            ("order_number", 64),
+            ("customer_id", 64),
+            ("customer_name", 255),
+            ("customer_city", 255),
+            ("product_sku", 64),
+            ("product_name", 255),
+            ("category", 255),
+        ],
+    )
+    def test_text_limits_match_database_columns(self, field: str, max_length: int) -> None:
+        assert isinstance(parse(**{field: "x" * max_length}), OrderRow)
+        assert set(errors(**{field: "x" * (max_length + 1)})) == {field}
+
+    def test_email_limit_matches_database_column(self) -> None:
+        assert parsed(customer_email=email_of_length(254)).customer_email
+        assert set(errors(customer_email=email_of_length(255))) == {"customer_email"}
+
+    def test_line_total_must_fit_database_column(self) -> None:
+        assert parsed(quantity=1, unit_price="9999999999.99").unit_price == Decimal("9999999999.99")
+        assert parsed(quantity=99, unit_price="9999999999.99")
+
+        result = errors(quantity=20_000_000, unit_price=50_000)
+
+        assert set(result) == {"unit_price"}
+        assert "Сумма позиции" in result["unit_price"][0]
