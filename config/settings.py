@@ -81,6 +81,17 @@ DATABASES = {
 }
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
+# ------------------------------------------------------------------ Cache
+# Счётчики лимита загрузок должны быть общими для всех процессов web — это Redis.
+# Без CACHE_URL (тесты, запуск без Docker) — память процесса.
+CACHES = {
+    "default": (
+        {"BACKEND": "django.core.cache.backends.redis.RedisCache", "LOCATION": str(env.cache_url)}
+        if env.cache_url
+        else {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}
+    ),
+}
+
 # ------------------------------------------------------------------ I18N / time
 LANGUAGE_CODE = "ru-ru"
 TIME_ZONE = "UTC"
@@ -112,6 +123,7 @@ REST_FRAMEWORK = {
         "apps.common.filters.StableOrderingFilter",
     ],
     "DEFAULT_PAGINATION_CLASS": "apps.common.pagination.DefaultPageNumberPagination",
+    "NUM_PROXIES": env.api_num_proxies,
     # Единый формат ошибок {"type", "errors": [{"code", "detail", "attr"}]} (docs/api.md)
     "EXCEPTION_HANDLER": "drf_standardized_errors.handler.exception_handler",
     "DEFAULT_SCHEMA_CLASS": "drf_standardized_errors.openapi.AutoSchema",
@@ -125,6 +137,8 @@ API_MAX_PAGE_SIZE = env.api_max_page_size
 IMPORT_ERROR_POLICY = env.import_error_policy
 IMPORT_CHUNK_SIZE = env.import_chunk_size
 IMPORT_MAX_FILE_SIZE_MB = env.import_max_file_size_mb
+IMPORT_MAX_UNCOMPRESSED_MB = env.import_max_uncompressed_mb
+IMPORT_UPLOAD_RATE = env.import_upload_rate
 IMPORT_MAX_STORED_ERRORS = env.import_max_stored_errors
 # Надёжность фоновой обработки (ADR-0008). Мягкий лимит прерывает импорт штатно, жёсткий —
 # страховка. Пока попытка может быть жива (жёсткий лимит + запас), её не передоставляет

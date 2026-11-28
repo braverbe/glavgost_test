@@ -11,6 +11,8 @@ x-app: &app
     ALLOWED_HOSTS: "*"
     DATABASE_URL: postgres://orders:orders@db:5432/orders
     CELERY_BROKER_URL: redis://redis:6379/0
+    # Общие для процессов счётчики лимита загрузок (IMPORT_UPLOAD_RATE).
+    CACHE_URL: redis://redis:6379/1
     LOG_LEVEL: INFO
     # Политика ошибок строк: IMPORT_ERROR_POLICY=abort_on_error docker compose up
     IMPORT_ERROR_POLICY: ${IMPORT_ERROR_POLICY:-skip_invalid_rows}

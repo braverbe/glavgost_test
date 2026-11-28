@@ -7,6 +7,7 @@ from rest_framework.parsers import MultiPartParser
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.reverse import reverse
+from rest_framework.throttling import BaseThrottle
 
 from apps.imports import selectors
 from apps.imports.api.serializers import (
@@ -14,6 +15,7 @@ from apps.imports.api.serializers import (
     ImportRowErrorSerializer,
     ImportUploadSerializer,
 )
+from apps.imports.api.throttles import ImportUploadThrottle
 from apps.imports.models import ImportJob, ImportRowError
 from apps.imports.services import submit_import_job
 
@@ -36,6 +38,10 @@ class ImportJobViewSet(
 
     def get_queryset(self) -> QuerySet[ImportJob]:
         return selectors.import_job_list()
+
+    def get_throttles(self) -> list[BaseThrottle]:
+        """Лимит частоты — только на загрузку: чтение статусов не ограничивается."""
+        return [ImportUploadThrottle()] if self.action == "create" else []
 
     @extend_schema(
         summary="Загрузить файл для импорта",

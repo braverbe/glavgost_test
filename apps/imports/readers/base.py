@@ -32,6 +32,13 @@ class TableReader(Protocol):
         """Открывает файл и отдаёт таблицу; ресурсы освобождаются на выходе из контекста."""
         ...
 
+    def uncompressed_size(self, file: BinaryIO) -> int:
+        """Объём данных после распаковки по метаданным файла — дёшево, без чтения данных.
+
+        Бросает `UnreadableFileError`, если метаданные не читаются.
+        """
+        ...
+
 
 def is_blank(value: object) -> bool:
     return value is None or (isinstance(value, str) and not value.strip())

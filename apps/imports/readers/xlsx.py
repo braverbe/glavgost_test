@@ -53,6 +53,20 @@ class XlsxReader:
         finally:
             workbook.close()
 
+    def uncompressed_size(self, file: BinaryIO) -> int:
+        """Сумма размеров файлов по центральному каталогу ZIP.
+
+        Защищает от zip-бомб: `zipfile` не распаковывает больше объявленного размера
+        (лишние данные дают ошибку CRC), поэтому проверки объявленного размера достаточно.
+        """
+        try:
+            with zipfile.ZipFile(file) as archive:
+                return sum(member.file_size for member in archive.infolist())
+        except (zipfile.BadZipFile, OSError) as exc:
+            raise UnreadableFileError(_UNREADABLE_MESSAGE) from exc
+        finally:
+            file.seek(0)
+
 
 def _guarded(rows: Iterator[tuple[object, ...]]) -> Iterator[tuple[object, ...]]:
     """Переводит ошибки разбора посреди листа в ошибку уровня файла."""

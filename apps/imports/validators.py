@@ -6,16 +6,18 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.files import File
 
-from apps.imports.exceptions import UnsupportedFileFormatError
+from apps.imports.exceptions import UnreadableFileError, UnsupportedFileFormatError
 from apps.imports.readers import SUPPORTED_EXTENSIONS, get_reader
 
 BYTES_IN_MEGABYTE = 1024 * 1024
 
 
 def validate_import_file(file: File[bytes]) -> None:
-    """Расширение, размер и сигнатура формата. Останавливается на первой проблеме.
+    """Расширение, размер, сигнатура формата и размер после распаковки (защита от
+    zip-бомб). Останавливается на первой проблеме.
 
-    Файл целиком здесь не разбирается: открытие тяжёлой книги — работа воркера.
+    Файл целиком здесь не разбирается: открытие тяжёлой книги — работа воркера; размер
+    после распаковки берётся из метаданных (центральный каталог ZIP) без чтения данных.
     """
     name = PurePath(file.name or "").name
     try:
@@ -39,8 +41,24 @@ def validate_import_file(file: File[bytes]) -> None:
     signature = file.read(len(reader.signature))
     file.seek(0)
     if signature != reader.signature:
+        raise _invalid_format(name)
+
+    try:
+        uncompressed_size = reader.uncompressed_size(file)  # type: ignore[arg-type]
+    except UnreadableFileError:
+        raise _invalid_format(name) from None
+    max_uncompressed_mb = int(settings.IMPORT_MAX_UNCOMPRESSED_MB)
+    if uncompressed_size > max_uncompressed_mb * BYTES_IN_MEGABYTE:
         raise ValidationError(
-            "Содержимое файла не соответствует формату %(extension)s.",
-            code="invalid_file_format",
-            params={"extension": PurePath(name).suffix.lower()},
+            "После распаковки файл больше %(max_uncompressed_mb)s МБ.",
+            code="file_too_large",
+            params={"max_uncompressed_mb": max_uncompressed_mb},
         )
+
+
+def _invalid_format(name: str) -> ValidationError:
+    return ValidationError(
+        "Содержимое файла не соответствует формату %(extension)s.",
+        code="invalid_file_format",
+        params={"extension": PurePath(name).suffix.lower()},
+    )
