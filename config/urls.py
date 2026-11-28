@@ -4,7 +4,9 @@ from django.contrib import admin
 from django.urls import URLPattern, URLResolver, include, path
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
-api_v1_patterns: list[URLPattern | URLResolver] = []
+api_v1_patterns: list[URLPattern | URLResolver] = [
+    path("", include("apps.imports.api.urls")),
+]
 
 urlpatterns = [
     path("admin/", admin.site.urls),

@@ -16,6 +16,9 @@ from typing import Annotated, Literal
 from pydantic import Field, PositiveInt, PostgresDsn, RedisDsn, SecretStr, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+# Перечисление без зависимостей от Django: доменный тип живёт в приложении, а не в конфиге.
+from apps.imports.enums import ImportErrorPolicy
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
@@ -53,6 +56,12 @@ class AppSettings(BaseSettings):
     # --- API
     api_page_size: PositiveInt = 50
     api_max_page_size: PositiveInt = 500
+
+    # --- Import (docs/import.md#настройки)
+    import_error_policy: ImportErrorPolicy = ImportErrorPolicy.SKIP_INVALID_ROWS
+    import_chunk_size: PositiveInt = 2000
+    import_max_file_size_mb: PositiveInt = 100
+    import_max_stored_errors: PositiveInt = 1000
 
     @field_validator("allowed_hosts", mode="before")
     @classmethod

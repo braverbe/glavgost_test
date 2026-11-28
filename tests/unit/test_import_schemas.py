@@ -1,0 +1,169 @@
+"""Сопоставление заголовков и валидация значений строки файла."""
+
+from datetime import UTC, date, datetime, timedelta, timezone
+from decimal import Decimal
+
+import pytest
+
+from apps.imports.exceptions import InvalidHeaderError
+from apps.imports.readers import RawRow
+from apps.imports.schemas import COLUMNS, OrderRow, OrderRowParser, RowError, map_columns
+from apps.orders.models import OrderStatus
+
+FIELDS = tuple(column.field for column in COLUMNS)
+VALID = {
+    "order_number": "ORD-1",
+    "ordered_at": datetime(2026, 1, 10, 10, 0),
+    "status": "delivered",
+    "customer_id": "C-1",
+    "customer_name": "Анна",
+    "customer_email": "anna@example.com",
+    "customer_city": "Москва",
+    "product_sku": "SKU-1",
+    "product_name": "Кабель",
+    "category": "Электроника",
+    "quantity": 2,
+    "unit_price": 500,
+}
+
+
+def parse(**overrides: object) -> OrderRow | RowError:
+    values = {**VALID, **overrides}
+    parser = OrderRowParser(FIELDS)
+    return parser.parse(RawRow(number=2, values=tuple(values[field] for field in FIELDS)))
+
+
+def parsed(**overrides: object) -> OrderRow:
+    result = parse(**overrides)
+    assert isinstance(result, OrderRow), result
+    return result
+
+
+def errors(**overrides: object) -> dict[str, list[str]]:
+    result = parse(**overrides)
+    assert isinstance(result, RowError), result
+    return result.errors
+
+
+class TestMapColumns:
+    def test_maps_fields_and_aliases_ignoring_case_spaces_and_extra_columns(self) -> None:
+        header = ["Комментарий", "  номер   ЗАКАЗА ", *FIELDS[1:7], "SKU", *FIELDS[8:]]
+
+        columns = map_columns(header)
+
+        assert columns["order_number"] == 1
+        assert columns["product_sku"] == 8
+        assert "Комментарий" not in columns
+
+    def test_optional_columns_may_be_absent(self) -> None:
+        header = [f for f in FIELDS if f not in {"customer_email", "customer_city"}]
+
+        assert set(map_columns(header)) == set(header)
+
+    def test_reports_all_missing_required_columns(self) -> None:
+        with pytest.raises(InvalidHeaderError, match="quantity, unit_price"):
+            map_columns(FIELDS[:-2])
+
+    def test_rejects_two_columns_for_one_field(self) -> None:
+        with pytest.raises(InvalidHeaderError, match="product_sku"):
+            map_columns([*FIELDS, "Артикул"])
+
+    def test_empty_header_is_missing_everything(self) -> None:
+        with pytest.raises(InvalidHeaderError, match="order_number"):
+            map_columns([])
+
+
+class TestValueParsing:
+    def test_valid_row(self) -> None:
+        row = parsed()
+
+        assert row.status is OrderStatus.DELIVERED
+        assert row.ordered_at == datetime(2026, 1, 10, 10, 0, tzinfo=UTC)
+        assert row.unit_price == Decimal("500")
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("2026-01-10T13:00:00+03:00", datetime(2026, 1, 10, 10, 0, tzinfo=UTC)),
+            ("2026-01-10", datetime(2026, 1, 10, tzinfo=UTC)),
+            (date(2026, 1, 10), datetime(2026, 1, 10, tzinfo=UTC)),
+            (datetime(2026, 1, 10, 9, tzinfo=timezone(timedelta(hours=-1))),
+             datetime(2026, 1, 10, 10, tzinfo=UTC)),
+        ],
+    )  # fmt: skip
+    def test_datetime_formats(self, raw: object, expected: datetime) -> None:
+        assert parsed(ordered_at=raw).ordered_at == expected
+
+    @pytest.mark.parametrize("raw", ["вчера", "15.01.2026", 45000])
+    def test_rejects_unsupported_datetime(self, raw: object) -> None:
+        assert set(errors(ordered_at=raw)) == {"ordered_at"}
+
+    @pytest.mark.parametrize(("raw", "expected"), [(3, 3), (3.0, 3), ("3", 3), (" 3,0 ", 3)])
+    def test_quantity_accepts_integral_values(self, raw: object, expected: int) -> None:
+        assert parsed(quantity=raw).quantity == expected
+
+    @pytest.mark.parametrize("raw", [0, -1, 2.5, "abc", "2.5", True, float("inf")])
+    def test_rejects_invalid_quantity(self, raw: object) -> None:
+        assert set(errors(quantity=raw)) == {"quantity"}
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            (500.5, Decimal("500.5")),
+            (33.35, Decimal("33.35")),
+            ("1 500,50", Decimal("1500.50")),
+            ("1\xa0500.50", Decimal("1500.50")),
+            (0, Decimal("0")),
+        ],
+    )
+    def test_unit_price_formats(self, raw: object, expected: Decimal) -> None:
+        assert parsed(unit_price=raw).unit_price == expected
+
+    @pytest.mark.parametrize("raw", [-0.01, "12.345", "abc", "NaN", 10**11, False])
+    def test_rejects_invalid_unit_price(self, raw: object) -> None:
+        assert set(errors(unit_price=raw)) == {"unit_price"}
+
+    def test_numeric_identifiers_lose_float_suffix(self) -> None:
+        row = parsed(customer_id=1001.0, product_sku=12345, order_number=77.0)
+
+        assert (row.customer_id, row.product_sku, row.order_number) == ("1001", "12345", "77")
+
+    def test_status_is_case_insensitive(self) -> None:
+        assert parsed(status=" Cancelled ").status is OrderStatus.CANCELLED
+
+    def test_strings_are_stripped_and_optional_fields_default_to_empty(self) -> None:
+        row = parsed(customer_name="  Анна  ", customer_email=None, customer_city="  ")
+
+        assert (row.customer_name, row.customer_email, row.customer_city) == ("Анна", "", "")
+
+    def test_rejects_invalid_email(self) -> None:
+        assert set(errors(customer_email="not-an-email")) == {"customer_email"}
+
+    def test_rejects_too_long_identifier(self) -> None:
+        assert errors(product_sku="X" * 65) == {"product_sku": ["Не более 64 символов."]}
+
+
+class TestErrorReporting:
+    def test_blank_required_values_are_reported_as_missing(self) -> None:
+        assert errors(product_sku=None, customer_name="   ") == {
+            "customer_name": ["Обязательное поле."],
+            "product_sku": ["Обязательное поле."],
+        }
+
+    def test_collects_errors_of_all_fields_in_russian(self) -> None:
+        result = errors(quantity=0, unit_price="12.345", status="lost")
+
+        assert result == {
+            "status": ["Допустимые значения: new, paid, shipped, delivered, cancelled."],
+            "quantity": ["Должно быть больше 0."],
+            "unit_price": ["Не более 2 знаков после запятой."],
+        }
+
+    def test_short_rows_are_padded_with_blanks(self) -> None:
+        parser = OrderRowParser(FIELDS)
+
+        result = parser.parse(RawRow(number=7, values=("ORD-1",)))
+
+        assert isinstance(result, RowError)
+        assert result.row_number == 7
+        assert "unit_price" in result.errors

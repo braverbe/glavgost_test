@@ -3,6 +3,7 @@
 import pytest
 from pydantic import ValidationError
 
+from apps.imports.enums import ImportErrorPolicy
 from config.env import AppSettings
 
 REQUIRED_ENV = {
@@ -66,3 +67,16 @@ def test_invalid_value_fails_fast(clean_env: pytest.MonkeyPatch, name: str, valu
 
 def test_secret_key_is_not_leaked_in_repr(clean_env: pytest.MonkeyPatch) -> None:
     assert "secret" not in repr(build_settings().secret_key)
+
+
+def test_import_error_policy_is_read_from_environment(clean_env: pytest.MonkeyPatch) -> None:
+    clean_env.setenv("IMPORT_ERROR_POLICY", "abort_on_error")
+
+    assert build_settings().import_error_policy is ImportErrorPolicy.ABORT_ON_ERROR
+
+
+def test_unknown_import_error_policy_fails_fast(clean_env: pytest.MonkeyPatch) -> None:
+    clean_env.setenv("IMPORT_ERROR_POLICY", "ignore_everything")
+
+    with pytest.raises(ValidationError, match="import_error_policy"):
+        build_settings()

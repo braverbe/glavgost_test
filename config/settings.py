@@ -37,6 +37,8 @@ INSTALLED_APPS = [
     "apps.catalog",
     "apps.customers",
     "apps.orders",
+    "apps.imports",
+    "apps.analytics",
 ]
 
 MIDDLEWARE = [
@@ -119,6 +121,12 @@ REST_FRAMEWORK = {
 API_PAGE_SIZE = env.api_page_size
 API_MAX_PAGE_SIZE = env.api_max_page_size
 
+# ------------------------------------------------------------------ Import
+IMPORT_ERROR_POLICY = env.import_error_policy
+IMPORT_CHUNK_SIZE = env.import_chunk_size
+IMPORT_MAX_FILE_SIZE_MB = env.import_max_file_size_mb
+IMPORT_MAX_STORED_ERRORS = env.import_max_stored_errors
+
 _ERRORS_ENUMS = "drf_standardized_errors.openapi_serializers"
 SPECTACULAR_SETTINGS = {
     "TITLE": "Orders Analytics API",
@@ -150,6 +158,9 @@ CELERY_TASK_EAGER_PROPAGATES = True
 # Задача подтверждается после выполнения: при падении воркера брокер передоставит её.
 CELERY_TASK_ACKS_LATE = True
 CELERY_WORKER_PREFETCH_MULTIPLIER = 1  # тяжёлые задачи: не набирать очередь на один воркер
+# С acks_late Redis передоставит задачу, если она не подтверждена за visibility_timeout
+# (по умолчанию 1 час). Импорт тяжёлого файла может идти дольше — запас с избытком.
+CELERY_BROKER_TRANSPORT_OPTIONS = {"visibility_timeout": 6 * 60 * 60}
 CELERY_TASK_SERIALIZER = "json"
 CELERY_ACCEPT_CONTENT = ["json"]
 CELERY_TASK_IGNORE_RESULT = True  # статус импорта хранится в БД, result backend не нужен

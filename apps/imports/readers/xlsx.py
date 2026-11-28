@@ -1,0 +1,66 @@
+"""Потоковое чтение .xlsx (ADR-0002)."""
+
+import zipfile
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import BinaryIO
+from xml.etree.ElementTree import ParseError
+
+from openpyxl import load_workbook
+from openpyxl.utils.exceptions import InvalidFileException
+
+from apps.imports.exceptions import UnreadableFileError
+from apps.imports.readers.base import RawRow, Table, is_blank
+
+# Что бросает openpyxl на повреждённом или «не том» ZIP-файле.
+_UNREADABLE_FILE_ERRORS = (
+    InvalidFileException,
+    zipfile.BadZipFile,
+    KeyError,
+    ValueError,
+    ParseError,
+    OSError,
+)
+_UNREADABLE_MESSAGE = "Файл не удалось прочитать как книгу Excel (.xlsx)."
+
+
+class XlsxReader:
+    """Читает первый лист книги построчно, не загружая её в память целиком.
+
+    `read_only=True` — потоковый разбор XML листа; `data_only=True` — значения формул,
+    а не сами формулы. Полностью пустые строки пропускаются, но нумерация сохраняется.
+    """
+
+    signature = b"PK\x03\x04"  # XLSX — это ZIP-контейнер
+
+    @contextmanager
+    def open(self, file: BinaryIO) -> Iterator[Table]:
+        try:
+            workbook = load_workbook(file, read_only=True, data_only=True)
+        except _UNREADABLE_FILE_ERRORS as exc:
+            raise UnreadableFileError(_UNREADABLE_MESSAGE) from exc
+        try:
+            if not workbook.worksheets:
+                raise UnreadableFileError(_UNREADABLE_MESSAGE)
+            rows = _guarded(workbook.worksheets[0].iter_rows(values_only=True))
+            header = next(rows, ())
+            yield Table(header=tuple(header), rows=_data_rows(rows))
+        finally:
+            workbook.close()
+
+
+def _guarded(rows: Iterator[tuple[object, ...]]) -> Iterator[tuple[object, ...]]:
+    """Переводит ошибки разбора посреди листа в ошибку уровня файла."""
+    try:
+        yield from rows
+    except _UNREADABLE_FILE_ERRORS as exc:
+        raise UnreadableFileError(_UNREADABLE_MESSAGE) from exc
+
+
+def _data_rows(rows: Iterator[tuple[object, ...]]) -> Iterator[RawRow]:
+    # openpyxl в read_only-режиме отдаёт и отсутствующие в XML строки (как пустые),
+    # поэтому порядковый номер совпадает с номером строки в Excel.
+    for number, values in enumerate(rows, start=2):
+        if all(is_blank(value) for value in values):
+            continue
+        yield RawRow(number=number, values=tuple(values))
