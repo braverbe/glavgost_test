@@ -6,8 +6,9 @@
 
 - Код, идентификаторы, сообщения коммитов (Conventional Commits) — на английском.
   Docstrings, комментарии, README и `docs/` — на русском.
-- Слои: views/serializers — только транспорт; запись — `services.py`; чтение — `selectors.py`
-  (ADR-0005). Доменные приложения не импортируют `imports` и `analytics`.
+- Слои: views/serializers — только транспорт; запись — сервисный слой (`services.py`;
+  в `imports` он разбит на `services.py`, `pipeline.py`, `strategies.py`, `writer.py`);
+  чтение — `selectors.py` (ADR-0005). Доменные приложения не импортируют `imports` и `analytics`.
 - Конфигурация — только через `config/env.py` (`AppSettings`); прикладной код читает
   `django.conf.settings`.
 - Деньги — `Decimal`, время — aware datetime в UTC.
