@@ -1,7 +1,9 @@
 """Ридер XLSX и выполнение задачи импорта: политики, повторная доставка, сбои."""
 
+import contextlib
 import io
 import re
+import threading
 import zipfile
 from collections.abc import Callable
 from datetime import datetime
@@ -10,6 +12,7 @@ from typing import Any
 import pytest
 from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
 from pytest_django.fixtures import Settings
 from rest_framework.test import APIClient
 
@@ -388,3 +391,54 @@ class TestWholeOrderSkipping:
 
         assert (job.imported_rows, job.failed_rows, job.skipped_rows) == (2, 1, 0)
         assert list(Order.objects.values_list("number", flat=True)) == ["ORD-1"]
+
+
+class TestConcurrentAbortImports:
+    """Регрессия замечания 5 ревью (сценарий из пробы сессии «Анализ репозитория»): два
+    импорта abort_on_error пишут одни и те же товары в обратном порядке. Без блокировки
+    записи каждый держал бы строку, нужную другому, и PostgreSQL прервал бы один из них."""
+
+    @pytest.mark.django_db(transaction=True)
+    def test_do_not_deadlock(self, settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+        settings.IMPORT_ERROR_POLICY = "abort_on_error"
+        settings.IMPORT_CHUNK_SIZE = 1
+        sku_a, sku_b = ("SKU-A", "A", "Кат-X"), ("SKU-B", "B", "Кат-Y")
+        vera = ("C-3", "Вера", "", "")
+        jobs = [
+            make_job(build_xlsx([row("O-1", ORDERED_AT, "new", ANNA, sku_a, 1, 1),
+                                 row("O-1", ORDERED_AT, "new", ANNA, sku_b, 1, 1)])),
+            make_job(build_xlsx([row("O-2", ORDERED_AT, "new", vera, sku_b, 1, 1),
+                                 row("O-2", ORDERED_AT, "new", vera, sku_a, 1, 1)])),
+        ]  # fmt: skip
+        barrier = threading.Barrier(2)
+        calls = threading.local()
+        original = writer.write_order_rows
+
+        def write(rows: Any) -> None:
+            original(rows)
+            calls.count = getattr(calls, "count", 0) + 1
+            if calls.count == 1:
+                # Пытаемся свести оба импорта после первого чанка, когда каждый держит
+                # блокировку своей первой строки. С блокировкой записи второй импорт ждёт
+                # её и к барьеру не приходит — барьер истекает, оба идут дальше по очереди.
+                with contextlib.suppress(threading.BrokenBarrierError):
+                    barrier.wait(timeout=2)
+
+        def work(job_id: Any) -> None:
+            try:
+                pipeline.run_import_job(job_id)
+            finally:
+                connection.close()
+
+        monkeypatch.setattr(strategies, "write_order_rows", write)
+        threads = [threading.Thread(target=work, args=(job.pk,)) for job in jobs]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=60)
+
+        assert not any(thread.is_alive() for thread in threads)
+        assert sorted(ImportJob.objects.values_list("status", "imported_rows")) == [
+            (ImportJobStatus.COMPLETED, 2),
+            (ImportJobStatus.COMPLETED, 2),
+        ]

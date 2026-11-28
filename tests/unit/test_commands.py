@@ -1,9 +1,11 @@
 """Management-команды: генерация файла и синхронный импорт."""
 
+import io
 from pathlib import Path
 
 import pytest
 from django.core.management import CommandError, call_command
+from openpyxl import load_workbook
 from pytest_django.fixtures import Settings
 
 from apps.imports.models import ImportJob, ImportJobStatus
@@ -71,3 +73,17 @@ def test_import_command_fails_when_job_fails(tmp_path: Path, settings: Settings)
         call_command("import_orders", str(path))
 
     assert not Order.objects.exists()
+
+
+def test_generate_command_writes_requested_rows(tmp_path: Path) -> None:
+    output = tmp_path / "nested" / "orders.xlsx"  # каталог создаётся командой
+    stdout = io.StringIO()
+
+    call_command("generate_orders_file", str(output), rows=120, seed=3, stdout=stdout)
+
+    workbook = load_workbook(output, read_only=True)
+    rows = list(workbook.worksheets[0].iter_rows(values_only=True))
+    workbook.close()
+    assert rows[0] == HEADERS
+    assert len(rows) == 1 + 120
+    assert "120" in stdout.getvalue()
