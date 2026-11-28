@@ -6,8 +6,12 @@ base/local/prod-модули нет намеренно — окружения о
 """
 
 import dj_database_url
+import django_stubs_ext
 
 from config.env import get_app_settings
+
+# Делает generic-классы Django (ModelAdmin[Model], QuerySet[Model]) подписываемыми в рантайме.
+django_stubs_ext.monkeypatch()
 
 env = get_app_settings()
 
@@ -27,8 +31,12 @@ INSTALLED_APPS = [
     "rest_framework",
     "django_filters",
     "drf_spectacular",
+    "drf_standardized_errors",
     # local
     "apps.common",
+    "apps.catalog",
+    "apps.customers",
+    "apps.orders",
 ]
 
 MIDDLEWARE = [
@@ -98,30 +106,49 @@ REST_FRAMEWORK = {
     ],
     "DEFAULT_FILTER_BACKENDS": [
         "django_filters.rest_framework.DjangoFilterBackend",
-        "rest_framework.filters.OrderingFilter",
+        "rest_framework.filters.SearchFilter",
+        "apps.common.filters.StableOrderingFilter",
     ],
-    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    "DEFAULT_PAGINATION_CLASS": "apps.common.pagination.DefaultPageNumberPagination",
+    # Единый формат ошибок {"type", "errors": [{"code", "detail", "attr"}]} (docs/api.md)
+    "EXCEPTION_HANDLER": "drf_standardized_errors.handler.exception_handler",
+    "DEFAULT_SCHEMA_CLASS": "drf_standardized_errors.openapi.AutoSchema",
 }
 # Размеры страниц читает собственный класс пагинации (а не глобальный PAGE_SIZE DRF),
 # чтобы клиент мог менять размер страницы в разумных пределах.
 API_PAGE_SIZE = env.api_page_size
 API_MAX_PAGE_SIZE = env.api_max_page_size
 
+_ERRORS_ENUMS = "drf_standardized_errors.openapi_serializers"
 SPECTACULAR_SETTINGS = {
     "TITLE": "Orders Analytics API",
     "DESCRIPTION": "Импорт истории заказов из XLSX, чтение данных и сводная аналитика.",
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
     "COMPONENT_SPLIT_REQUEST": True,
+    # Схемы ошибок drf-standardized-errors: стабильные имена enum'ов в OpenAPI.
+    "ENUM_NAME_OVERRIDES": {
+        "ValidationErrorEnum": f"{_ERRORS_ENUMS}.ValidationErrorEnum.choices",
+        "ClientErrorEnum": f"{_ERRORS_ENUMS}.ClientErrorEnum.choices",
+        "ServerErrorEnum": f"{_ERRORS_ENUMS}.ServerErrorEnum.choices",
+        "ErrorCode401Enum": f"{_ERRORS_ENUMS}.ErrorCode401Enum.choices",
+        "ErrorCode403Enum": f"{_ERRORS_ENUMS}.ErrorCode403Enum.choices",
+        "ErrorCode404Enum": f"{_ERRORS_ENUMS}.ErrorCode404Enum.choices",
+        "ErrorCode405Enum": f"{_ERRORS_ENUMS}.ErrorCode405Enum.choices",
+        "ErrorCode406Enum": f"{_ERRORS_ENUMS}.ErrorCode406Enum.choices",
+        "ErrorCode415Enum": f"{_ERRORS_ENUMS}.ErrorCode415Enum.choices",
+        "ErrorCode429Enum": f"{_ERRORS_ENUMS}.ErrorCode429Enum.choices",
+        "ErrorCode500Enum": f"{_ERRORS_ENUMS}.ErrorCode500Enum.choices",
+    },
+    "POSTPROCESSING_HOOKS": ["drf_standardized_errors.openapi_hooks.postprocess_schema_enums"],
 }
 
 # ------------------------------------------------------------------ Celery
 CELERY_BROKER_URL = str(env.celery_broker_url)
 CELERY_TASK_ALWAYS_EAGER = env.celery_task_always_eager
 CELERY_TASK_EAGER_PROPAGATES = True
-CELERY_TASK_ACKS_LATE = (
-    True  # задача подтверждается после выполнения: при падении воркера не теряется
-)
+# Задача подтверждается после выполнения: при падении воркера брокер передоставит её.
+CELERY_TASK_ACKS_LATE = True
 CELERY_WORKER_PREFETCH_MULTIPLIER = 1  # тяжёлые задачи: не набирать очередь на один воркер
 CELERY_TASK_SERIALIZER = "json"
 CELERY_ACCEPT_CONTENT = ["json"]
