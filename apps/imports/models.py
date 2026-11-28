@@ -53,6 +53,17 @@ class ImportJob(models.Model):
         help_text="Валидные строки заказов, отклонённых из-за невалидной строки (ADR-0004).",
     )
     error_message = models.TextField("причина ошибки", blank=True)
+    task_id = models.UUIDField(
+        "токен сообщения очереди",
+        default=uuid.uuid4,
+        editable=False,
+        help_text="id текущего сообщения Celery: устаревшие сообщения не захватывают задачу.",
+    )
+    queued_at = models.DateTimeField(
+        "поставлена в очередь",
+        default=timezone.now,
+        help_text="Последняя постановка в очередь: по ней восстанавливаются зависшие задачи.",
+    )
     attempts = models.PositiveSmallIntegerField(
         "попыток обработки",
         default=0,

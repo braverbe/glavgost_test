@@ -126,6 +126,14 @@ IMPORT_ERROR_POLICY = env.import_error_policy
 IMPORT_CHUNK_SIZE = env.import_chunk_size
 IMPORT_MAX_FILE_SIZE_MB = env.import_max_file_size_mb
 IMPORT_MAX_STORED_ERRORS = env.import_max_stored_errors
+# Надёжность фоновой обработки (ADR-0008). Мягкий лимит прерывает импорт штатно, жёсткий —
+# страховка. Пока попытка может быть жива (жёсткий лимит + запас), её не передоставляет
+# брокер и не перезапускает восстановление.
+IMPORT_TASK_TIME_LIMIT_SECONDS = env.import_task_time_limit_seconds
+IMPORT_TASK_HARD_TIME_LIMIT_SECONDS = IMPORT_TASK_TIME_LIMIT_SECONDS + 60
+IMPORT_PROCESSING_LEASE_SECONDS = IMPORT_TASK_HARD_TIME_LIMIT_SECONDS + 10 * 60
+IMPORT_STALE_PENDING_SECONDS = env.import_stale_pending_seconds
+IMPORT_RECOVERY_INTERVAL_SECONDS = 5 * 60
 
 _ERRORS_ENUMS = "drf_standardized_errors.openapi_serializers"
 SPECTACULAR_SETTINGS = {
@@ -160,9 +168,15 @@ CELERY_TASK_EAGER_PROPAGATES = True
 # Задача подтверждается после выполнения: при падении воркера брокер передоставит её.
 CELERY_TASK_ACKS_LATE = True
 CELERY_WORKER_PREFETCH_MULTIPLIER = 1  # тяжёлые задачи: не набирать очередь на один воркер
-# С acks_late Redis передоставит задачу, если она не подтверждена за visibility_timeout
-# (по умолчанию 1 час). Импорт тяжёлого файла может идти дольше — запас с избытком.
-CELERY_BROKER_TRANSPORT_OPTIONS = {"visibility_timeout": 6 * 60 * 60}
+# С acks_late Redis передоставит неподтверждённое сообщение через visibility_timeout:
+# он должен быть больше жёсткого лимита задачи, иначе ещё живую попытку запустили бы второй раз.
+CELERY_BROKER_TRANSPORT_OPTIONS = {"visibility_timeout": IMPORT_PROCESSING_LEASE_SECONDS}
+CELERY_BEAT_SCHEDULE = {
+    "recover-stale-import-jobs": {
+        "task": "imports.recover_stale_jobs",
+        "schedule": float(IMPORT_RECOVERY_INTERVAL_SECONDS),
+    },
+}
 CELERY_TASK_SERIALIZER = "json"
 CELERY_ACCEPT_CONTENT = ["json"]
 CELERY_TASK_IGNORE_RESULT = True  # статус импорта хранится в БД, result backend не нужен

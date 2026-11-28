@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from dataclasses import asdict
 from uuid import UUID
 
+from celery.exceptions import SoftTimeLimitExceeded
 from django.conf import settings
 from django.db.models import F
 from django.utils import timezone
@@ -25,6 +26,7 @@ logger = logging.getLogger(__name__)
 UNEXPECTED_ERROR_MESSAGE = (
     "Непредвиденная ошибка при обработке файла. Подробности — в логах сервиса."
 )
+TIME_LIMIT_MESSAGE = "Импорт не уложился в лимит времени ({minutes} мин) и прерван."
 #: Сколько раз задачу можно начать заново после прерванной обработки (гибель воркера).
 MAX_PROCESSING_ATTEMPTS = 3
 TOO_MANY_ATTEMPTS_MESSAGE = (
@@ -34,15 +36,17 @@ TOO_MANY_ATTEMPTS_MESSAGE = (
 _CLAIMABLE_STATUSES = (ImportJobStatus.PENDING, ImportJobStatus.PROCESSING)
 
 
-def run_import_job(job_id: UUID) -> ImportJob | None:
-    """Обрабатывает задачу. Возвращает `None`, если задача уже завершена (повторная доставка).
+def run_import_job(job_id: UUID, *, task_id: UUID | None = None) -> ImportJob | None:
+    """Обрабатывает задачу. Возвращает `None`, если захватывать нечего: задача уже
+    завершена или сообщение устарело (`task_id` не совпадает с токеном задачи, ADR-0008).
 
+    `task_id` передаёт Celery-задача; синхронный импорт (`import_orders`) идёт без токена.
     Не бросает исключений из-за содержимого файла: любая ошибка фиксируется в задаче
     как `failed`, чтобы клиент увидел причину, а не «вечный» `processing`.
     """
-    job = _claim(job_id)
+    job = _claim(job_id, task_id=task_id)
     if job is None:
-        logger.info("Import job %s is already finished, skipping", job_id)
+        logger.info("Import job %s is finished or the delivery is stale, skipping", job_id)
         return None
     if job.attempts > MAX_PROCESSING_ATTEMPTS:
         interrupted = job.attempts - 1
@@ -57,6 +61,12 @@ def run_import_job(job_id: UUID) -> ImportJob | None:
         outcome = strategy.run()
     except ImportFileError as exc:
         outcome = ImportOutcome(strategy.counters, error_message=str(exc))
+    except SoftTimeLimitExceeded:
+        logger.error("Import job %s exceeded the time limit", job_id)
+        minutes = settings.IMPORT_TASK_TIME_LIMIT_SECONDS // 60
+        outcome = ImportOutcome(
+            strategy.counters, error_message=TIME_LIMIT_MESSAGE.format(minutes=minutes)
+        )
     except Exception:
         logger.exception("Import job %s crashed", job_id)
         outcome = ImportOutcome(strategy.counters, error_message=UNEXPECTED_ERROR_MESSAGE)
@@ -75,14 +85,17 @@ def run_import_job(job_id: UUID) -> ImportJob | None:
     return job
 
 
-def _claim(job_id: UUID) -> ImportJob | None:
+def _claim(job_id: UUID, *, task_id: UUID | None) -> ImportJob | None:
     """Переводит задачу в `processing` и сбрасывает результаты прошлой попытки.
 
     `processing` тоже можно захватить: это прерванная попытка (погиб процесс воркера,
     брокер вернул задачу в очередь) — импорт идемпотентен, поэтому её безопасно начать
     заново. Каждый захват увеличивает `attempts`.
     """
-    claimed = ImportJob.objects.filter(pk=job_id, status__in=_CLAIMABLE_STATUSES).update(
+    claimable = ImportJob.objects.filter(pk=job_id, status__in=_CLAIMABLE_STATUSES)
+    if task_id is not None:
+        claimable = claimable.filter(task_id=task_id)
+    claimed = claimable.update(
         status=ImportJobStatus.PROCESSING,
         started_at=timezone.now(),
         finished_at=None,

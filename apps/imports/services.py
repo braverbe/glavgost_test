@@ -28,5 +28,5 @@ def submit_import_job(*, file: File[bytes], file_name: str) -> ImportJob:
     """Создаёт задачу и ставит её обработку в очередь Celery (сценарий HTTP API)."""
     with transaction.atomic():
         job = create_import_job(file=file, file_name=file_name)
-        enqueue_import_job(job.pk)
+        enqueue_import_job(job)
     return job

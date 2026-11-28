@@ -21,4 +21,4 @@
 | [0005](0005-service-layer.md) | Слои services / selectors и доменные приложения | принято |
 | [0006](0006-typed-configuration.md) | Типизированная конфигурация на pydantic-settings | принято |
 | [0007](0007-analytics-in-database.md) | Аналитика агрегатами в БД | принято |
-| [0008](0008-background-processing-reliability.md) | Надёжность фоновой обработки: лимит времени, восстановление, fencing token | предложено |
+| [0008](0008-background-processing-reliability.md) | Надёжность фоновой обработки: лимит времени, восстановление, fencing token | принято после ревью |

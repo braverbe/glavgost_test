@@ -83,6 +83,20 @@ services:
       redis:
         condition: service_healthy
 
+  # Периодические задачи: восстановление зависших импортов (ADR-0008). Ровно один экземпляр.
+  beat:
+    <<: *app
+    command:
+      ["celery", "-A", "config", "beat", "--loglevel=INFO", "--schedule=/tmp/celerybeat-schedule"]
+    environment:
+      <<: *app-env
+      DEBUG: "false"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
 volumes:
   postgres-data:
   media:

@@ -62,6 +62,8 @@ class AppSettings(BaseSettings):
     import_chunk_size: PositiveInt = 2000
     import_max_file_size_mb: PositiveInt = 100
     import_max_stored_errors: PositiveInt = 1000
+    import_task_time_limit_seconds: PositiveInt = 2 * 60 * 60
+    import_stale_pending_seconds: PositiveInt = 15 * 60
 
     @field_validator("allowed_hosts", mode="before")
     @classmethod
