@@ -63,7 +63,7 @@ curl "http://localhost:8000/api/v1/analytics/revenue-by-period/?granularity=mont
 | `POST /api/v1/imports/` | загрузить `.xlsx` (multipart, поле `file`) → `202` + `Location` |
 | `GET /api/v1/imports/`, `/{id}/` | задачи импорта: статус, политика, счётчики |
 | `GET /api/v1/imports/{id}/errors/` | ошибки строк: номер строки в Excel и ошибки по полям |
-| `GET /api/v1/orders/`, `/{id}/` | заказы; фильтры `status`, `customer`, `category`, `date_from`, `date_to` |
+| `GET /api/v1/orders/`, `/{id}/` | заказы; фильтры `number`, `status`, `customer`, `category`, `date_from`, `date_to` |
 | `GET /api/v1/products/`, `/categories/`, `/customers/` | справочники с поиском и счётчиками |
 | `GET /api/v1/analytics/summary/` | выручка, число заказов и единиц, покупатели, средний чек |
 | `GET /api/v1/analytics/top-products/` | топ-N по выручке или количеству |

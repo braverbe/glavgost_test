@@ -11,6 +11,8 @@ from apps.orders.models import Order, OrderStatus
 class OrderFilter(DateRangeFilterSet):
     date_range_field = "ordered_at"
 
+    # Точное совпадение: его обслуживает уникальный индекс, а поиск по подстроке — нет.
+    number = filters.CharFilter(label="Номер заказа (точное совпадение)")
     status = filters.ChoiceFilter(choices=OrderStatus.choices)
     customer = filters.ModelChoiceFilter(queryset=Customer.objects.all(), label="ID покупателя")
     category = filters.ModelChoiceFilter(
@@ -21,7 +23,7 @@ class OrderFilter(DateRangeFilterSet):
 
     class Meta:
         model = Order
-        fields = ("status", "customer", "category", "date_from", "date_to")
+        fields = ("number", "status", "customer", "category", "date_from", "date_to")
         form = DateRangeForm
 
     def filter_category(
