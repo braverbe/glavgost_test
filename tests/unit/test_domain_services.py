@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import Any
 
 import pytest
 from django.db import IntegrityError, transaction
@@ -65,13 +66,74 @@ class TestUpsertProducts:
 
 
 class TestUpsertCustomers:
-    def test_updates_attributes_by_external_id(self) -> None:
+    """Пустые email и город не затирают сохранённые значения (ADR-0003, docs/import.md)."""
+
+    def test_updates_name_and_filled_optional_fields(self) -> None:
         upsert_customers([CustomerData("C-1", "Анна", "a@example.com", "Москва")])
 
-        ids = upsert_customers([CustomerData("C-1", "Анна С.", "", "Казань")])
+        ids = upsert_customers([CustomerData("C-1", "Анна С.", "anna@example.com", "Казань")])
 
         customer = Customer.objects.get(pk=ids["C-1"])
-        assert (customer.name, customer.email, customer.city) == ("Анна С.", "", "Казань")
+        assert (customer.name, customer.email, customer.city) == (
+            "Анна С.",
+            "anna@example.com",
+            "Казань",
+        )
+
+    @pytest.mark.parametrize(
+        ("email", "city", "expected"),
+        [
+            ("", "", ("a@example.com", "Москва")),
+            ("", "Казань", ("a@example.com", "Казань")),
+            ("new@example.com", "", ("new@example.com", "Москва")),
+        ],
+    )
+    def test_empty_optional_fields_keep_stored_values(
+        self, email: str, city: str, expected: tuple[str, str]
+    ) -> None:
+        upsert_customers([CustomerData("C-1", "Анна", "a@example.com", "Москва")])
+
+        upsert_customers([CustomerData("C-1", "Анна С.", email, city)])
+
+        customer = Customer.objects.get()
+        assert customer.name == "Анна С."
+        assert (customer.email, customer.city) == expected
+
+    def test_last_non_empty_value_wins_within_one_batch(self) -> None:
+        upsert_customers(
+            [
+                CustomerData("C-1", "Анна", "first@example.com", "Москва"),
+                CustomerData("C-1", "Анна", "second@example.com", ""),
+                CustomerData("C-1", "Анна С.", "", ""),
+            ]
+        )
+
+        customer = Customer.objects.get()
+        assert (customer.name, customer.email, customer.city) == (
+            "Анна С.",
+            "second@example.com",
+            "Москва",
+        )
+
+    def test_new_customer_without_optional_fields_is_created(self) -> None:
+        ids = upsert_customers(
+            [CustomerData("C-1", "Анна"), CustomerData("C-2", "Борис", city="Казань")]
+        )
+
+        assert set(ids) == {"C-1", "C-2"}
+        assert Customer.objects.get(external_id="C-1").email == ""
+        assert Customer.objects.get(external_id="C-2").city == "Казань"
+
+    def test_uses_fixed_number_of_queries(self, django_assert_max_num_queries: Any) -> None:
+        upsert_customers([CustomerData(f"C-{n}", "X", "x@example.com", "Москва") for n in range(5)])
+        batch = [
+            CustomerData(f"C-{n}", "Y", *[("", ""), ("e@example.com", ""), ("", "Казань"),
+                                          ("e@example.com", "Казань")][n % 4])
+            for n in range(40)
+        ]  # fmt: skip
+
+        with django_assert_max_num_queries(4):
+            upsert_customers(batch)
 
 
 class TestUpsertOrders:
