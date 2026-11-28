@@ -11,6 +11,7 @@ from dataclasses import asdict
 from uuid import UUID
 
 from django.conf import settings
+from django.db.models import F
 from django.utils import timezone
 
 from apps.imports.enums import ImportErrorPolicy
@@ -23,6 +24,12 @@ logger = logging.getLogger(__name__)
 
 UNEXPECTED_ERROR_MESSAGE = (
     "Непредвиденная ошибка при обработке файла. Подробности — в логах сервиса."
+)
+#: Сколько раз задачу можно начать заново после прерванной обработки (гибель воркера).
+MAX_PROCESSING_ATTEMPTS = 3
+TOO_MANY_ATTEMPTS_MESSAGE = (
+    "Обработка прервалась {attempts} раза подряд (например, процесс воркера был остановлен "
+    "из-за нехватки памяти). Задача остановлена, чтобы не повторяться бесконечно."
 )
 _CLAIMABLE_STATUSES = (ImportJobStatus.PENDING, ImportJobStatus.PROCESSING)
 
@@ -37,6 +44,12 @@ def run_import_job(job_id: UUID) -> ImportJob | None:
     if job is None:
         logger.info("Import job %s is already finished, skipping", job_id)
         return None
+    if job.attempts > MAX_PROCESSING_ATTEMPTS:
+        interrupted = job.attempts - 1
+        logger.error("Import job %s gave up after %s interrupted attempts", job_id, interrupted)
+        message = TOO_MANY_ATTEMPTS_MESSAGE.format(attempts=interrupted)
+        _finish(job, ImportOutcome(ImportCounters(), error_message=message))
+        return job
 
     strategy = _build_strategy(job)
     started = time.monotonic()
@@ -64,14 +77,16 @@ def run_import_job(job_id: UUID) -> ImportJob | None:
 def _claim(job_id: UUID) -> ImportJob | None:
     """Переводит задачу в `processing` и сбрасывает результаты прошлой попытки.
 
-    `processing` тоже можно захватить: это прерванная попытка (упал воркер, `acks_late`
-    вернул задачу в очередь) — импорт идемпотентен, поэтому её безопасно начать заново.
+    `processing` тоже можно захватить: это прерванная попытка (погиб процесс воркера,
+    брокер вернул задачу в очередь) — импорт идемпотентен, поэтому её безопасно начать
+    заново. Каждый захват увеличивает `attempts`.
     """
     claimed = ImportJob.objects.filter(pk=job_id, status__in=_CLAIMABLE_STATUSES).update(
         status=ImportJobStatus.PROCESSING,
         started_at=timezone.now(),
         finished_at=None,
         error_message="",
+        attempts=F("attempts") + 1,
         **asdict(ImportCounters()),
     )
     if not claimed:

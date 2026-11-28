@@ -1,6 +1,8 @@
 """Ридер XLSX и выполнение задачи импорта: политики, повторная доставка, сбои."""
 
 import io
+import re
+import zipfile
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any
@@ -206,3 +208,128 @@ class TestRowsBeyondDatabaseLimits:
         assert job.status == ImportJobStatus.COMPLETED
         assert (job.imported_rows, job.failed_rows) == (2, 2)
         assert list(Order.objects.values_list("number", flat=True)) == ["ORD-1"]
+
+
+class TestWorkerLoss:
+    """Замечание 3 ревью: задача не должна теряться при гибели процесса воркера
+    и не должна зацикливаться, если процесс гибнет на каждой попытке."""
+
+    def test_task_is_requeued_when_worker_process_dies(self) -> None:
+        from apps.imports.tasks import run_import_job_task
+
+        assert run_import_job_task.acks_late is True
+        assert run_import_job_task.reject_on_worker_lost is True
+
+    def test_each_processing_attempt_is_counted(self) -> None:
+        job = run(build_xlsx(dataset.ORD_1))
+
+        assert job.attempts == 1
+
+    def test_job_interrupted_too_many_times_fails_instead_of_looping(self) -> None:
+        job = make_job(build_xlsx(dataset.ORD_1))
+        ImportJob.objects.filter(pk=job.pk).update(
+            status=ImportJobStatus.PROCESSING, attempts=pipeline.MAX_PROCESSING_ATTEMPTS
+        )
+
+        pipeline.run_import_job(job.pk)
+
+        job.refresh_from_db()
+        assert job.status == ImportJobStatus.FAILED
+        assert "прервалась" in job.error_message
+        assert job.finished_at is not None
+        assert not Order.objects.exists()
+
+
+def with_sheet_dimension(content: bytes, ref: str) -> bytes:
+    """Подменяет `<dimension ref>` листа — так пишут файлы некоторые программы."""
+    source = zipfile.ZipFile(io.BytesIO(content))
+    result = io.BytesIO()
+    with zipfile.ZipFile(result, "w", zipfile.ZIP_DEFLATED) as target:
+        for item in source.infolist():
+            data = source.read(item.filename)
+            if item.filename == "xl/worksheets/sheet1.xml":
+                data, replaced = re.subn(
+                    rb'<dimension ref="[^"]*"', f'<dimension ref="{ref}"'.encode(), data
+                )
+                assert replaced == 1
+            target.writestr(item, data)
+    return result.getvalue()
+
+
+class TestWrongSheetDimension:
+    """Замечание 4 ревью: read_only-режим openpyxl доверяет `<dimension>` и обрезает данные."""
+
+    @pytest.mark.parametrize("ref", ["A1", "A1:L1", "A1:B3"])
+    def test_reader_ignores_declared_dimension(self, ref: str) -> None:
+        content = with_sheet_dimension(build_xlsx(dataset.ROWS), ref)
+
+        with get_reader("x.xlsx").open(io.BytesIO(content)) as table:
+            header, rows = table.header, list(table.rows)
+
+        assert header == dataset.HEADERS
+        assert len(rows) == len(dataset.ROWS)
+        assert rows[-1].values == dataset.ROWS[-1]
+
+    def test_import_of_such_file_is_complete(self) -> None:
+        job = run(with_sheet_dimension(build_xlsx(dataset.ROWS), "A1"))
+
+        assert job.status == ImportJobStatus.COMPLETED
+        assert job.imported_rows == len(dataset.ROWS)
+
+
+def import_lock_is_available(*, shared: bool) -> bool:
+    """Пробует взять блокировку записи импорта из **другого** соединения с БД."""
+    from django.db import connections
+
+    from apps.imports.locks import IMPORT_WRITE_LOCK_ID
+
+    other = connections.create_connection("default")
+    try:
+        with other.cursor() as cursor:
+            function = "pg_try_advisory_xact_lock_shared" if shared else "pg_try_advisory_xact_lock"
+            cursor.execute(f"SELECT {function}(%s)", [IMPORT_WRITE_LOCK_ID])
+            return bool(cursor.fetchone()[0])
+    finally:
+        other.close()
+
+
+class TestConcurrentImportsLocking:
+    """Замечание 5 ревью: длинная транзакция abort_on_error берёт блокировки строк не в
+    глобальном порядке (ключи отсортированы только внутри чанка) и может взаимно
+    заблокироваться с параллельным импортом. Поэтому запись импортов согласована
+    advisory-блокировкой: abort_on_error — эксклюзивно, чанки skip_invalid_rows — разделяемо."""
+
+    @pytest.fixture
+    def observe_lock_during_write(self, monkeypatch: pytest.MonkeyPatch) -> list[tuple[bool, bool]]:
+        observed: list[tuple[bool, bool]] = []
+        original = writer.write_order_rows
+
+        def write(rows: Any) -> None:
+            observed.append(
+                (import_lock_is_available(shared=True), import_lock_is_available(shared=False))
+            )
+            original(rows)
+
+        monkeypatch.setattr(strategies, "write_order_rows", write)
+        return observed
+
+    def test_abort_policy_writes_under_exclusive_lock(
+        self, settings: Settings, observe_lock_during_write: list[tuple[bool, bool]]
+    ) -> None:
+        settings.IMPORT_ERROR_POLICY = "abort_on_error"
+        settings.IMPORT_CHUNK_SIZE = 4
+
+        job = run(build_xlsx(dataset.ROWS))
+
+        assert job.status == ImportJobStatus.COMPLETED
+        assert observe_lock_during_write == [(False, False)] * 3
+
+    def test_skip_policy_chunks_share_the_lock(
+        self, settings: Settings, observe_lock_during_write: list[tuple[bool, bool]]
+    ) -> None:
+        settings.IMPORT_CHUNK_SIZE = 4
+
+        job = run(build_xlsx(dataset.ROWS))
+
+        assert job.status == ImportJobStatus.COMPLETED
+        assert observe_lock_during_write == [(True, False)] * 3

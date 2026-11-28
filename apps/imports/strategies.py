@@ -12,6 +12,7 @@ from django.db import transaction
 
 from apps.imports.enums import ImportErrorPolicy
 from apps.imports.exceptions import ImportFileError
+from apps.imports.locks import lock_import_writes
 from apps.imports.models import ImportJob, ImportRowError
 from apps.imports.readers import RawRow, Table
 from apps.imports.schemas import OrderRow, OrderRowParser, RowError
@@ -118,6 +119,7 @@ class SkipInvalidRowsStrategy(ImportStrategy):
                 valid = self._parse(parser, chunk)
                 counters = self.counters.add(total=len(chunk), imported=len(valid))
                 with transaction.atomic():
+                    lock_import_writes(exclusive=False)
                     write_order_rows(valid)
                     self._errors.flush()
                     self._save_progress(counters)
@@ -159,6 +161,9 @@ class AbortOnErrorStrategy(ImportStrategy):
 
     def _write_all(self) -> None:
         with transaction.atomic(), self._open_table() as table:
+            # Одна транзакция на все чанки: глобальный порядок блокировок строк нарушается
+            # между чанками, поэтому на время записи исключаем другие импорты (locks.py).
+            lock_import_writes(exclusive=True)
             parser = OrderRowParser(table.header)
             for chunk in batched(table.rows, self._chunk_size, strict=False):
                 valid = self._parse(parser, chunk)

@@ -42,7 +42,12 @@ class XlsxReader:
         try:
             if not workbook.worksheets:
                 raise UnreadableFileError(_UNREADABLE_MESSAGE)
-            rows = _guarded(workbook.worksheets[0].iter_rows(values_only=True))
+            sheet = workbook.worksheets[0]
+            # read_only-режим доверяет тегу <dimension> листа, а некоторые программы пишут
+            # туда неверный диапазон (например, «A1») — данные молча обрезались бы.
+            # Сброс заставляет читать лист до фактического конца.
+            sheet.reset_dimensions()
+            rows = _guarded(sheet.iter_rows(values_only=True))
             header = next(rows, ())
             yield Table(header=tuple(header), rows=_data_rows(rows))
         finally:

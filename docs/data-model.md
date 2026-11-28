@@ -42,6 +42,7 @@ erDiagram
         int imported_rows
         int failed_rows
         text error_message
+        smallint attempts
         timestamptz created_at
         timestamptz started_at
         timestamptz finished_at }
@@ -110,6 +111,7 @@ erDiagram
 | `error_policy` | политика ошибок, **зафиксированная при создании** задачи |
 | `total_rows` / `imported_rows` / `failed_rows` | счётчики (обновляются после каждого чанка) |
 | `error_message` | причина `failed` на уровне файла (битый файл, нет колонок, …) |
+| `attempts` | сколько раз задача начиналась; после 3 прерванных попыток — `failed` (ADR-0001) |
 | `created_at` / `started_at` / `finished_at` | время жизни задачи |
 
 ### `imports.ImportRowError`

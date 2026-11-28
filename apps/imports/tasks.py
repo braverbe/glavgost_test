@@ -9,7 +9,15 @@ from django.db import transaction
 from apps.imports.pipeline import run_import_job
 
 
-@shared_task(name="imports.run_import_job", acks_late=True)
+@shared_task(
+    name="imports.run_import_job",
+    # Подтверждение после выполнения + возврат в очередь, если процесс воркера погиб
+    # (OOM, SIGKILL): без reject_on_worker_lost Celery подтвердил бы сообщение и задача
+    # потерялась бы. Повторы безопасны (импорт идемпотентен) и ограничены счётчиком
+    # попыток в ImportJob, поэтому «падающий» файл не зациклит очередь.
+    acks_late=True,
+    reject_on_worker_lost=True,
+)
 def run_import_job_task(job_id: str) -> None:
     run_import_job(UUID(job_id))
 

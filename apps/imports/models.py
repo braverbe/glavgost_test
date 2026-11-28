@@ -48,6 +48,11 @@ class ImportJob(models.Model):
     imported_rows = models.PositiveIntegerField("сохранено строк", default=0)
     failed_rows = models.PositiveIntegerField("невалидных строк", default=0)
     error_message = models.TextField("причина ошибки", blank=True)
+    attempts = models.PositiveSmallIntegerField(
+        "попыток обработки",
+        default=0,
+        help_text="Растёт при каждой доставке задачи воркеру; ограничивает повторы после сбоев.",
+    )
     created_at = models.DateTimeField("создана", auto_now_add=True, db_index=True)
     started_at = models.DateTimeField("начата", null=True, blank=True)
     finished_at = models.DateTimeField("завершена", null=True, blank=True)
