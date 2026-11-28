@@ -1,9 +1,17 @@
+from datetime import UTC, datetime
+from typing import Final
+
 from django.db import models
 from django.db.models import F, Q
 
 from apps.catalog.models import Product
 from apps.common.money import DECIMAL_PLACES
 from apps.customers.models import Customer
+
+#: Допустимые даты заказа — полуинтервал [MIN, MAX). `timestamptz` хранит и годы, которых нет
+#: в `datetime` (до н. э., после 9999): такую строку можно записать, но нельзя прочитать.
+ORDERED_AT_MIN: Final = datetime(2000, 1, 1, tzinfo=UTC)
+ORDERED_AT_MAX: Final = datetime(2100, 1, 1, tzinfo=UTC)
 
 
 class OrderStatus(models.TextChoices):
@@ -31,6 +39,10 @@ class Order(models.Model):
             models.CheckConstraint(condition=~Q(number=""), name="orders_order_number_not_empty"),
             models.CheckConstraint(
                 condition=Q(status__in=OrderStatus.values), name="orders_order_status_valid"
+            ),
+            models.CheckConstraint(
+                condition=Q(ordered_at__gte=ORDERED_AT_MIN, ordered_at__lt=ORDERED_AT_MAX),
+                name="orders_order_ordered_at_in_range",
             ),
         )
 

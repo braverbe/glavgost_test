@@ -41,7 +41,10 @@ erDiagram
         int total_rows
         int imported_rows
         int failed_rows
+        int skipped_rows
         text error_message
+        uuid task_id
+        timestamptz queued_at
         smallint attempts
         timestamptz created_at
         timestamptz started_at
@@ -85,7 +88,7 @@ erDiagram
 | `number` | varchar(64) | unique — естественный ключ заказа |
 | `customer` | FK → Customer | `PROTECT` |
 | `status` | varchar(16) | `new` / `paid` / `shipped` / `delivered` / `cancelled`; `CheckConstraint` |
-| `ordered_at` | timestamptz | индекс (фильтр по датам, отчёты по периодам) |
+| `ordered_at` | timestamptz | индекс (фильтр по датам, отчёты по периодам); `CHECK`: с 2000 по 2099 год включительно (UTC) |
 
 ### `orders.OrderItem`
 | Поле | Тип | Ограничения |
@@ -132,5 +135,9 @@ erDiagram
   ссылаются на естественные ключи, а FK и URL используют компактные `id`.
 - **Инварианты в БД** (`UNIQUE`, `CHECK`, `PROTECT`) — данные остаются целостными, даже если
   запись идёт в обход валидации приложения (bulk-операции, ручные правки, будущие сервисы).
+- **Диапазон дат заказа ограничен.** `timestamptz` хранит годы, которых нет в `datetime` Python
+  (до н. э. и после 9999): такую строку можно записать, но нельзя прочитать — список заказов
+  отвечал бы 500. Узкий диапазон (2000–2099) заодно отсекает мусор вроде `1900-01-01`,
+  которым Excel показывает почти пустую ячейку с форматом даты.
 - **Деньги — `numeric`/`Decimal`**, никогда не `float`. В API деньги отдаются строками.
 - **Время — `timestamptz` в UTC** (`USE_TZ=True`).

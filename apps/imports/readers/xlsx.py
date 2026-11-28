@@ -3,7 +3,7 @@
 import zipfile
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import BinaryIO
+from typing import BinaryIO, Final
 from xml.etree.ElementTree import ParseError
 
 from openpyxl import load_workbook
@@ -22,6 +22,8 @@ _UNREADABLE_FILE_ERRORS = (
     OSError,
 )
 _UNREADABLE_MESSAGE = "Файл не удалось прочитать как книгу Excel (.xlsx)."
+#: Предел формата: строк с большим номером в настоящем .xlsx не бывает.
+MAX_SHEET_ROWS: Final = 1_048_576
 
 
 class XlsxReader:
@@ -78,8 +80,11 @@ def _guarded(rows: Iterator[tuple[object, ...]]) -> Iterator[tuple[object, ...]]
 
 def _data_rows(rows: Iterator[tuple[object, ...]]) -> Iterator[RawRow]:
     # openpyxl в read_only-режиме отдаёт и отсутствующие в XML строки (как пустые),
-    # поэтому порядковый номер совпадает с номером строки в Excel.
+    # поэтому порядковый номер совпадает с номером строки в Excel. Обратная сторона: файл
+    # на 5 КБ со строкой r="2000000000" дал бы миллиарды пустых строк — отсюда предел.
     for number, values in enumerate(rows, start=2):
+        if number > MAX_SHEET_ROWS:
+            raise UnreadableFileError(f"На листе больше {MAX_SHEET_ROWS} строк — предела .xlsx.")
         if all(is_blank(value) for value in values):
             continue
         yield RawRow(number=number, values=tuple(values))

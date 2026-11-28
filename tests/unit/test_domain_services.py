@@ -189,6 +189,21 @@ class TestDatabaseConstraints:
                 number="ORD-1", customer=customer, status="lost", ordered_at=ORDERED_AT
             )
 
+    @pytest.mark.parametrize(
+        "ordered_at",
+        [datetime(1999, 12, 31, 23, 59, 59, tzinfo=UTC), datetime(2100, 1, 1, tzinfo=UTC)],
+    )
+    def test_rejects_ordered_at_out_of_range(self, ordered_at: datetime) -> None:
+        customer = Customer.objects.create(external_id="C-1", name="Анна")
+
+        with (
+            pytest.raises(IntegrityError, match="orders_order_ordered_at_in_range"),
+            transaction.atomic(),
+        ):
+            Order.objects.create(
+                number="ORD-1", customer=customer, status="new", ordered_at=ordered_at
+            )
+
     def test_protects_category_with_products(self) -> None:
         upsert_products([ProductData("SKU-1", "Товар", "Категория")])
 

@@ -4,6 +4,7 @@
 на выходе — типизированная строка или ошибки по полям.
 """
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
@@ -30,7 +31,7 @@ from apps.catalog.models import Category, Product
 from apps.customers.models import Customer
 from apps.imports.exceptions import InvalidHeaderError
 from apps.imports.readers.base import RawRow, is_blank
-from apps.orders.models import Order, OrderItem, OrderStatus
+from apps.orders.models import ORDERED_AT_MAX, ORDERED_AT_MIN, Order, OrderItem, OrderStatus
 
 # ------------------------------------------------------------------------------ columns
 
@@ -42,25 +43,31 @@ class Column:
     required: bool = True
 
 
+#: Первый алиас — заголовок в сгенерированном файле (sample_data). Новое название колонки —
+#: ещё одна строка здесь (ADR-0009); регистр, пробелы, `_` и `-` значения не имеют.
 COLUMNS: Final = (
-    Column("order_number", ("Номер заказа",)),
-    Column("ordered_at", ("Дата заказа",)),
-    Column("status", ("Статус",)),
-    Column("customer_id", ("ID покупателя",)),
-    Column("customer_name", ("Покупатель",)),
-    Column("customer_email", ("Email",), required=False),
-    Column("customer_city", ("Город",), required=False),
-    Column("product_sku", ("Артикул", "SKU")),
-    Column("product_name", ("Товар",)),
-    Column("category", ("Категория",)),
-    Column("quantity", ("Количество",)),
-    Column("unit_price", ("Цена",)),
+    Column("order_number", ("Номер заказа", "№ заказа", "order_id", "order_no")),
+    Column("ordered_at", ("Дата заказа", "Дата", "order_date", "date")),
+    Column("status", ("Статус", "Статус заказа", "order_status", "state")),
+    Column("customer_id", ("ID покупателя", "ID клиента", "client_id")),
+    Column("customer_name", ("Покупатель", "Клиент", "customer", "client", "client_name")),
+    Column("customer_email", ("Email", "E-mail", "Почта"), required=False),
+    Column("customer_city", ("Город", "city"), required=False),
+    Column("product_sku", ("Артикул", "SKU", "Код товара", "product_code")),
+    Column("product_name", ("Товар", "Наименование", "product")),
+    Column("category", ("Категория", "Категория товара", "category_name", "product_category")),
+    Column("quantity", ("Количество", "Кол-во", "qty")),
+    Column("unit_price", ("Цена", "Цена за единицу", "price")),
 )
+
+_HEADER_SEPARATORS: Final = str.maketrans("_-", "  ")
 
 
 def normalize_header(value: object) -> str:
-    """Без учёта регистра, с обрезанными краями и схлопнутыми пробелами."""
-    return " ".join(str(value).split()).casefold() if value is not None else ""
+    """Без учёта регистра; пробелы, `_` и `-` равнозначны, повторы схлопнуты, края обрезаны."""
+    if value is None:
+        return ""
+    return " ".join(str(value).translate(_HEADER_SEPARATORS).split()).casefold()
 
 
 _FIELD_BY_HEADER: Final = {
@@ -77,9 +84,13 @@ def map_columns(header: Sequence[object]) -> dict[str, int]:
         if field := _FIELD_BY_HEADER.get(normalize_header(cell)):
             positions.setdefault(field, []).append(index)
 
-    if duplicated := [field for field, indexes in positions.items() if len(indexes) > 1]:
+    if duplicated := {field: indexes for field, indexes in positions.items() if len(indexes) > 1}:
+        conflicts = (
+            f"{field} ({', '.join(f'«{str(header[index]).strip()}»' for index in indexes)})"
+            for field, indexes in duplicated.items()
+        )
         raise InvalidHeaderError(
-            f"Несколько колонок сопоставлены с одним полем: {', '.join(duplicated)}."
+            f"Несколько колонок сопоставлены с одним полем: {', '.join(conflicts)}."
         )
     if missing := [c.field for c in COLUMNS if c.required and c.field not in positions]:
         raise InvalidHeaderError(f"Нет обязательных колонок: {', '.join(missing)}.")
@@ -98,38 +109,69 @@ def _to_identifier(value: object) -> object:
     return value
 
 
-def _to_aware_datetime(value: object) -> object:
+_RUSSIAN_DATETIME: Final = re.compile(
+    r"(\d{1,2})\.(\d{1,2})\.(\d{4})(?: (\d{1,2}):(\d{2})(?::(\d{2}))?)?", re.ASCII
+)
+
+
+def _parse_datetime(value: str) -> datetime:
+    """ISO 8601 или `31.01.2026[ 10:00[:00]]`. Бросает `ValueError`."""
+    if match := _RUSSIAN_DATETIME.fullmatch(value):
+        day, month, year, hour, minute, second = (int(part or 0) for part in match.groups())
+        return datetime(year, month, day, hour, minute, second, tzinfo=UTC)
+    return datetime.fromisoformat(value)
+
+
+def _to_utc_datetime(value: object) -> object:
     if isinstance(value, datetime):
         parsed = value
     elif isinstance(value, date):
         parsed = datetime.combine(value, time.min)
     elif isinstance(value, str):
         try:
-            parsed = datetime.fromisoformat(value.strip())
+            parsed = _parse_datetime(value.strip())
         except ValueError:
             raise PydanticCustomError(
                 "datetime_format",
-                "Ожидается дата Excel или строка ISO 8601, например 2026-01-31T10:00:00.",
+                "Ожидается дата Excel или строка вида 2026-01-31T10:00:00 либо 31.01.2026 10:00.",
             ) from None
     else:
         raise PydanticCustomError("datetime_type", "Ожидается дата или дата и время.")
-    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+    aware = parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+    # Диапазон проверяется до перевода в UTC: у границ datetime перевод бросил бы OverflowError.
+    if not ORDERED_AT_MIN <= aware < ORDERED_AT_MAX:
+        raise PydanticCustomError(
+            "datetime_out_of_range",
+            "Дата должна быть с {first_year} по {last_year} год (UTC).",
+            {"first_year": ORDERED_AT_MIN.year, "last_year": ORDERED_AT_MAX.year - 1},
+        )
+    return aware.astimezone(UTC)
+
+
+def _normalize_status(value: str) -> str:
+    return value.strip().casefold().replace("ё", "е")
 
 
 _ALLOWED_STATUSES: Final = ", ".join(OrderStatus.values)
+#: Статус узнаётся по значению (`paid`) и по русскому названию из модели (`Оплачен`).
+_STATUS_BY_NAME: Final = {
+    _normalize_status(name): status
+    for status in OrderStatus
+    for name in (status.value, status.label)
+}
 
 
 def _to_status(value: object) -> OrderStatus:
-    normalized = value.strip().lower() if isinstance(value, str) else None
-    if normalized is None or normalized not in OrderStatus.values:
+    status = _STATUS_BY_NAME.get(_normalize_status(value)) if isinstance(value, str) else None
+    if status is None:
         raise PydanticCustomError(
             "order_status", "Допустимые значения: {allowed}.", {"allowed": _ALLOWED_STATUSES}
         )
-    return OrderStatus(normalized)
+    return status
 
 
 def _parse_decimal(value: str) -> Decimal:
-    cleaned = value.strip().replace("\xa0", "").replace(" ", "").replace(",", ".")
+    cleaned = "".join(value.split()).replace(",", ".")  # split() знает и неразрывные пробелы
     try:
         number = Decimal(cleaned)
     except InvalidOperation:
@@ -139,28 +181,63 @@ def _parse_decimal(value: str) -> Decimal:
     return number
 
 
+def _float_to_decimal(value: float) -> Decimal:
+    """float из ячейки → Decimal с 15 значащими цифрами — это точность самого Excel.
+
+    Результат формулы хранится с «хвостом» двоичной дроби (59.970000000000006), хотя Excel
+    показывает 59.97. Настоящие знаки (12.345) сохраняются: деньги здесь не округляются.
+    """
+    return Decimal(format(value, ".15g"))
+
+
+#: Заведомо больше любой целой колонки БД.
+_MAX_INTEGER_DIGITS: Final = 20
+
+
 def _to_integer(value: object) -> object:
     """`3`, `3.0`, `"3"` → 3; `2.5` и `"abc"` — ошибка."""
     if isinstance(value, bool):
         raise PydanticCustomError("int_type", "Ожидается целое число.")
     if isinstance(value, float | str):
-        number = _parse_decimal(value) if isinstance(value, str) else Decimal(repr(value))
-        if not number.is_finite() or number != number.to_integral_value():
+        number = _parse_decimal(value) if isinstance(value, str) else _float_to_decimal(value)
+        if not number.is_finite():
+            raise PydanticCustomError("int_type", "Ожидается целое число.")
+        # Порядок проверяется до int(): `int(Decimal("1e9000000"))` считается минутами внутри
+        # одного вызова C, и мягкий лимит времени задачи не может его прервать.
+        if number.adjusted() >= _MAX_INTEGER_DIGITS:
+            raise PydanticCustomError(
+                "int_too_large", "Не более {max_digits} цифр.", {"max_digits": _MAX_INTEGER_DIGITS}
+            )
+        if number != number.to_integral_value():
             raise PydanticCustomError("int_type", "Ожидается целое число.")
         return int(number)
     return value
 
 
+#: Только рубли: сумма в другой валюте молча исказила бы выручку.
+_ROUBLE_SUFFIXES: Final = ("₽", "руб.", "руб", "р.")
+
+
+def _without_roubles(value: str) -> str:
+    text = value.strip()
+    for suffix in _ROUBLE_SUFFIXES:
+        if text[-len(suffix) :].lower() == suffix:
+            return text[: -len(suffix)]
+    return text
+
+
 def _to_decimal(value: object) -> object:
-    """Excel хранит числа как float: берём кратчайшее представление (500.5, а не 500.4999…)."""
     if isinstance(value, bool):
         raise PydanticCustomError("decimal_type", "Ожидается число.")
     if isinstance(value, float):
-        return _parse_decimal(repr(value))
+        number = _float_to_decimal(value)
+        if not number.is_finite():
+            raise PydanticCustomError("decimal_parsing", "Ожидается число.")
+        return number
     if isinstance(value, int):
         return Decimal(value)
     if isinstance(value, str):
-        return _parse_decimal(value)
+        return _parse_decimal(_without_roubles(value))
     return value
 
 
@@ -215,7 +292,7 @@ class OrderRow(BaseModel):
     model_config = ConfigDict(frozen=True, str_strip_whitespace=True, coerce_numbers_to_str=True)
 
     order_number: Identifier = Field(max_length=ORDER_NUMBER_MAX_LENGTH)
-    ordered_at: Annotated[datetime, BeforeValidator(_to_aware_datetime)]
+    ordered_at: Annotated[datetime, BeforeValidator(_to_utc_datetime)]
     status: Annotated[OrderStatus, BeforeValidator(_to_status)]
     customer_id: Identifier = Field(max_length=_max_length(Customer, "external_id"))
     customer_name: RequiredText = Field(max_length=_max_length(Customer, "name"))

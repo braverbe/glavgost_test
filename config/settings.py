@@ -110,7 +110,7 @@ STORAGES = {
 
 # ------------------------------------------------------------------ DRF
 REST_FRAMEWORK = {
-    # Все эндпойнты открыты по условиям задания; закрыть доступ — заменить этот класс.
+    # Эндпойнты открыты: аутентификации задание не требует. Закрыть доступ — задать оба списка.
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.AllowAny"],
     "DEFAULT_AUTHENTICATION_CLASSES": [],
     "DEFAULT_RENDERER_CLASSES": [

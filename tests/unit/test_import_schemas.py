@@ -1,5 +1,6 @@
 """Сопоставление заголовков и валидация значений строки файла."""
 
+import time
 from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -7,7 +8,14 @@ import pytest
 
 from apps.imports.exceptions import InvalidHeaderError
 from apps.imports.readers import RawRow
-from apps.imports.schemas import COLUMNS, OrderRow, OrderRowParser, RowError, map_columns
+from apps.imports.schemas import (
+    COLUMNS,
+    OrderRow,
+    OrderRowParser,
+    RowError,
+    map_columns,
+    normalize_header,
+)
 from apps.orders.models import OrderStatus
 
 FIELDS = tuple(column.field for column in COLUMNS)
@@ -68,6 +76,33 @@ class TestMapColumns:
         with pytest.raises(InvalidHeaderError, match="product_sku"):
             map_columns([*FIELDS, "Артикул"])
 
+    def test_conflict_names_the_columns_of_the_file(self) -> None:
+        header = [*(f for f in FIELDS if f != "customer_name"), "client", " Client_Name "]
+
+        with pytest.raises(InvalidHeaderError, match=r"customer_name \(«client», «Client_Name»\)"):
+            map_columns(header)
+
+    @pytest.mark.parametrize(
+        "header",
+        [
+            ["order_id", "date", "state", "client_id", "client_name", "e-mail", "city",
+             "SKU", "product", "category_name", "qty", "price"],
+            ["Order ID", "Order Date", "Order-Status", "Customer ID", "Customer", "EMAIL", "City",
+             "Product Code", "Product Name", "Product Category", "Quantity", "Unit Price"],
+            ["№ заказа", "Дата", "Статус заказа", "ID клиента", "Клиент", "Почта", "Город",
+             "Код товара", "Наименование", "Категория товара", "Кол-во", "Цена за единицу"],
+        ],
+    )  # fmt: skip
+    def test_understands_headers_of_typical_exports(self, header: list[str]) -> None:
+        assert map_columns(header) == {field: index for index, field in enumerate(FIELDS)}
+
+    def test_every_header_name_belongs_to_one_field(self) -> None:
+        names = [
+            normalize_header(name) for column in COLUMNS for name in (column.field, *column.aliases)
+        ]
+
+        assert sorted(names) == sorted(set(names))
+
     def test_empty_header_is_missing_everything(self) -> None:
         with pytest.raises(InvalidHeaderError, match="order_number"):
             map_columns([])
@@ -86,6 +121,10 @@ class TestValueParsing:
         [
             ("2026-01-10T13:00:00+03:00", datetime(2026, 1, 10, 10, 0, tzinfo=UTC)),
             ("2026-01-10", datetime(2026, 1, 10, tzinfo=UTC)),
+            ("10.01.2026", datetime(2026, 1, 10, tzinfo=UTC)),
+            (" 1.2.2026 ", datetime(2026, 2, 1, tzinfo=UTC)),
+            ("10.01.2026 10:05", datetime(2026, 1, 10, 10, 5, tzinfo=UTC)),
+            ("10.01.2026 10:05:30", datetime(2026, 1, 10, 10, 5, 30, tzinfo=UTC)),
             (date(2026, 1, 10), datetime(2026, 1, 10, tzinfo=UTC)),
             (datetime(2026, 1, 10, 9, tzinfo=timezone(timedelta(hours=-1))),
              datetime(2026, 1, 10, 10, tzinfo=UTC)),
@@ -94,11 +133,48 @@ class TestValueParsing:
     def test_datetime_formats(self, raw: object, expected: datetime) -> None:
         assert parsed(ordered_at=raw).ordered_at == expected
 
-    @pytest.mark.parametrize("raw", ["вчера", "15.01.2026", 45000])
+    @pytest.mark.parametrize(
+        "raw", ["вчера", "31.02.2026", "15.01.26", "01/15/2026", "10.01.2026 25:00", 45000]
+    )
     def test_rejects_unsupported_datetime(self, raw: object) -> None:
         assert set(errors(ordered_at=raw)) == {"ordered_at"}
 
-    @pytest.mark.parametrize(("raw", "expected"), [(3, 3), (3.0, 3), ("3", 3), (" 3,0 ", 3)])
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            "1999-12-31T23:59:59",
+            "2100-01-01",
+            datetime(1900, 1, 1),
+            # границы datetime: после перевода в UTC это год до н. э. и год 10000
+            "0001-01-01T00:00:00+14:00",
+            "9999-12-31T23:59:59-12:00",
+            # по местному времени год допустимый, по UTC — уже нет
+            "2000-01-01T00:00:00+03:00",
+            "2099-12-31T23:00:00-03:00",
+        ],
+    )
+    def test_rejects_datetime_out_of_range(self, raw: object) -> None:
+        assert errors(ordered_at=raw) == {
+            "ordered_at": ["Дата должна быть с 2000 по 2099 год (UTC)."]
+        }
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("2000-01-01", datetime(2000, 1, 1, tzinfo=UTC)),
+            ("2099-12-31T23:59:59", datetime(2099, 12, 31, 23, 59, 59, tzinfo=UTC)),
+            ("1999-12-31T22:00:00-03:00", datetime(2000, 1, 1, 1, tzinfo=UTC)),
+        ],
+    )
+    def test_accepts_datetime_on_range_bounds(self, raw: object, expected: datetime) -> None:
+        ordered_at = parsed(ordered_at=raw).ordered_at
+
+        assert ordered_at == expected
+        assert ordered_at.tzinfo is UTC
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"), [(3, 3), (3.0, 3), (2.9999999999999996, 3), ("3", 3), (" 3,0 ", 3)]
+    )
     def test_quantity_accepts_integral_values(self, raw: object, expected: int) -> None:
         assert parsed(quantity=raw).quantity == expected
 
@@ -106,20 +182,53 @@ class TestValueParsing:
     def test_rejects_invalid_quantity(self, raw: object) -> None:
         assert set(errors(quantity=raw)) == {"quantity"}
 
+    @pytest.mark.parametrize("raw", ["1e1000000", "-1e1000000", "0e1000000", "9" * 100_000, 1e308])
+    def test_huge_quantity_is_rejected_without_computing_it(self, raw: object) -> None:
+        started = time.perf_counter()
+
+        assert errors(quantity=raw) == {"quantity": ["Не более 20 цифр."]}
+
+        # int() от такого числа считается секунды и минуты, и лимит времени задачи его не прервёт
+        assert time.perf_counter() - started < 0.5
+
     @pytest.mark.parametrize(
         ("raw", "expected"),
         [
             (500.5, Decimal("500.5")),
             (33.35, Decimal("33.35")),
+            # результат формулы: Excel хранит 17 цифр, а показывает и считает точными 15
+            (0.30000000000000004, Decimal("0.3")),
+            (59.970000000000006, Decimal("59.97")),
+            (9999999999.99, Decimal("9999999999.99")),
             ("1 500,50", Decimal("1500.50")),
             ("1\xa0500.50", Decimal("1500.50")),
+            ("1\u202f200,50 ₽", Decimal("1200.50")),
+            ("1 200,50 руб.", Decimal("1200.50")),
+            ("99 РУБ", Decimal("99")),
+            ("99р.", Decimal("99")),
             (0, Decimal("0")),
         ],
     )
     def test_unit_price_formats(self, raw: object, expected: Decimal) -> None:
         assert parsed(unit_price=raw).unit_price == expected
 
-    @pytest.mark.parametrize("raw", [-0.01, "12.345", "abc", "NaN", 10**11, False])
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            -0.01,
+            "12.345",
+            12.345,
+            100 / 3,
+            "abc",
+            "NaN",
+            float("nan"),
+            10**11,
+            False,
+            "10 $",
+            "₽",
+            "руб",
+        ],
+    )
     def test_rejects_invalid_unit_price(self, raw: object) -> None:
         assert set(errors(unit_price=raw)) == {"unit_price"}
 
@@ -130,6 +239,23 @@ class TestValueParsing:
 
     def test_status_is_case_insensitive(self) -> None:
         assert parsed(status=" Cancelled ").status is OrderStatus.CANCELLED
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("Новый", OrderStatus.NEW),
+            ("оплачен", OrderStatus.PAID),
+            (" Отправлен ", OrderStatus.SHIPPED),
+            ("ДОСТАВЛЕН", OrderStatus.DELIVERED),
+            ("Отменён", OrderStatus.CANCELLED),
+            ("отменен", OrderStatus.CANCELLED),
+        ],
+    )
+    def test_status_may_be_russian(self, raw: str, expected: OrderStatus) -> None:
+        assert parsed(status=raw).status is expected
+
+    def test_currency_is_not_accepted_in_quantity(self) -> None:
+        assert set(errors(quantity="3 руб.")) == {"quantity"}
 
     def test_strings_are_stripped_and_optional_fields_default_to_empty(self) -> None:
         row = parsed(customer_name="  Анна  ", customer_email=None, customer_city="  ")
