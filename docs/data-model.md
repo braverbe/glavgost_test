@@ -109,8 +109,9 @@ erDiagram
 | `file`, `original_file_name` | файл в Storage и имя, под которым его загрузили |
 | `status` | `pending` → `processing` → `completed` \| `failed` |
 | `error_policy` | политика ошибок, **зафиксированная при создании** задачи |
-| `total_rows` / `imported_rows` / `failed_rows` | счётчики (обновляются после каждого чанка) |
+| `total_rows` / `imported_rows` / `failed_rows` / `skipped_rows` | счётчики (обновляются после каждого чанка) |
 | `error_message` | причина `failed` на уровне файла (битый файл, нет колонок, …) |
+| `task_id`, `queued_at` | токен текущего сообщения очереди и время постановки (ADR-0008) |
 | `attempts` | сколько раз задача начиналась; после 3 прерванных попыток — `failed` (ADR-0001) |
 | `created_at` / `started_at` / `finished_at` | время жизни задачи |
 

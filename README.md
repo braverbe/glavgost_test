@@ -42,7 +42,7 @@ make sample-data                     # или: make sample-data ROWS=20000 дл�
 # 2. Загрузить — ответ 202 и ссылка на задачу в заголовке Location
 curl -i -F "file=@data/orders.xlsx" http://localhost:8000/api/v1/imports/
 
-# 3. Следить за прогрессом (счётчики обновляются после каждого чанка)
+# 3. Следить за прогрессом (в skip_invalid_rows — по чанкам, в abort_on_error — в конце)
 curl http://localhost:8000/api/v1/imports/<id>/
 curl http://localhost:8000/api/v1/imports/<id>/errors/      # невалидные строки и причины
 
@@ -105,8 +105,8 @@ IMPORT_ERROR_POLICY=abort_on_error docker compose up
 | Пиковая память процесса импорта (`DEBUG=false`) | 109 МБ на 100 тыс. строк, 144 МБ на 500 тыс. |
 
 Память не накапливается по ходу импорта: строки читаются потоково, пишутся чанками.
-Разница между 100 и 500 тыс. строк — таблица общих строк XLSX, которую openpyxl загружает
-при открытии файла (подробно — [ADR-0002](docs/adr/0002-streaming-xlsx-reading.md)).
+Разница между 100 и 500 тыс. строк — разбор всего листа при открытии: в сгенерированных
+файлах нет тега `<dimension>`, и openpyxl ищет размеры листа целиком (подробно — [ADR-0002](docs/adr/0002-streaming-xlsx-reading.md)).
 
 Время ответа API на этих данных (~600 тыс. позиций; dev-сервер с `DEBUG=true`, лучшее из трёх):
 

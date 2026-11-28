@@ -64,6 +64,7 @@
   "total_rows": 0,
   "imported_rows": 0,
   "failed_rows": 0,
+  "skipped_rows": 0,
   "error_message": "",
   "created_at": "2026-11-28T12:00:00Z",
   "started_at": null,
@@ -71,7 +72,12 @@
 }
 ```
 
-Ошибки `400` (`attr: "file"`): `required`, `invalid_extension`, `invalid_file_format`, `file_too_large`.
+Ошибки `400` (`attr: "file"`): `required`, `invalid_extension`, `invalid_file_format`, `file_too_large`
+(размер файла или распакованный размер по каталогу ZIP). Превышение `IMPORT_UPLOAD_RATE` — `429`
+(`client_error`, код `throttled`). Если брокер очередей недоступен, ответ всё равно `202`: задача
+остаётся `pending` и ставится в очередь восстановлением (docs/import.md).
+
+`skipped_rows` — валидные строки заказов, отклонённых из-за невалидной строки (docs/import.md#политики-ошибок-строк).
 
 ### `GET /imports/` — список задач
 
@@ -115,7 +121,7 @@
 | `status` | точное совпадение |
 | `customer` | id покупателя |
 | `category` | id категории: заказы, содержащие хотя бы один товар категории (без дублей) |
-| `date_from`, `date_to` | по `ordered_at`, включительно |
+| `date_from`, `date_to` | по `ordered_at`, включительно; `date_from > date_to` — `400`, как в отчётах |
 | `ordering` | `ordered_at`, `total_amount`, `number`; по умолчанию `-ordered_at` |
 
 `items_count` — число позиций (строк) заказа, `total_amount` — сумма `total_price` позиций.
