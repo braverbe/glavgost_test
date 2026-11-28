@@ -4,6 +4,7 @@ import contextlib
 import io
 import re
 import threading
+import time
 import zipfile
 from collections.abc import Callable
 from datetime import datetime
@@ -257,20 +258,30 @@ class TestWorkerLoss:
         assert not Order.objects.exists()
 
 
-def with_sheet_dimension(content: bytes, ref: str) -> bytes:
-    """Подменяет `<dimension ref>` листа — так пишут файлы некоторые программы."""
+def with_sheet_xml(content: bytes, pattern: bytes, replacement: bytes) -> bytes:
+    """Заменяет фрагменты XML первого листа: openpyxl сам такие файлы не запишет."""
     source = zipfile.ZipFile(io.BytesIO(content))
     result = io.BytesIO()
     with zipfile.ZipFile(result, "w", zipfile.ZIP_DEFLATED) as target:
         for item in source.infolist():
             data = source.read(item.filename)
             if item.filename == "xl/worksheets/sheet1.xml":
-                data, replaced = re.subn(
-                    rb'<dimension ref="[^"]*"', f'<dimension ref="{ref}"'.encode(), data
-                )
-                assert replaced == 1
+                data, replaced = re.subn(pattern, replacement, data)
+                assert replaced
             target.writestr(item, data)
     return result.getvalue()
+
+
+def with_sheet_dimension(content: bytes, ref: str) -> bytes:
+    """Подменяет `<dimension ref>` листа — так пишут файлы некоторые программы."""
+    return with_sheet_xml(content, rb'<dimension ref="[^"]*"', f'<dimension ref="{ref}"'.encode())
+
+
+def with_row_number(content: bytes, old: int, new: int) -> bytes:
+    """Переносит строку листа `old` на номер `new`, оставляя между ними пропуск."""
+    return with_sheet_xml(
+        content, rf'(<row r="|<c r="[A-Z]+){old}"'.encode(), rf'\g<1>{new}"'.encode()
+    )
 
 
 class TestWrongSheetDimension:
@@ -292,6 +303,27 @@ class TestWrongSheetDimension:
 
         assert job.status == ImportJobStatus.COMPLETED
         assert job.imported_rows == len(dataset.ROWS)
+
+
+class TestSparseRows:
+    """openpyxl отдаёт и пропущенные строки: огромный номер строки — это миллиарды пустых."""
+
+    def test_gap_within_sheet_limits_is_skipped(self) -> None:
+        content = with_row_number(build_xlsx(dataset.ORD_1), old=3, new=5000)
+
+        with get_reader("x.xlsx").open(io.BytesIO(content)) as table:
+            assert [r.number for r in table.rows] == [2, 5000]
+
+    def test_row_beyond_sheet_limit_fails_job_quickly(self) -> None:
+        content = with_row_number(build_xlsx(dataset.ORD_1), old=3, new=20_000_000)
+        started = time.perf_counter()
+
+        job = run(content)
+
+        assert time.perf_counter() - started < 2
+        assert job.status == ImportJobStatus.FAILED
+        assert "1048576" in job.error_message
+        assert not Order.objects.exists()
 
 
 def import_lock_is_available(*, shared: bool) -> bool:
