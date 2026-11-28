@@ -9,6 +9,7 @@ api_v1_patterns: list[URLPattern | URLResolver] = [
     path("", include("apps.orders.api.urls")),
     path("", include("apps.catalog.api.urls")),
     path("", include("apps.customers.api.urls")),
+    path("", include("apps.analytics.api.urls")),
 ]
 
 urlpatterns = [
