@@ -1,26 +1,47 @@
 """Сценарии чтения заказов."""
 
 from decimal import Decimal
+from typing import Final
 
-from django.db.models import Count, DecimalField, Exists, OuterRef, Prefetch, QuerySet, Sum, Value
+from django.db.models import (
+    Count,
+    DecimalField,
+    Exists,
+    IntegerField,
+    OuterRef,
+    Prefetch,
+    QuerySet,
+    Subquery,
+    Sum,
+    Value,
+)
 from django.db.models.functions import Coalesce
 
 from apps.orders.models import Order, OrderItem
+
+_MONEY: Final[DecimalField[Decimal, Decimal]] = DecimalField(max_digits=16, decimal_places=2)
 
 
 def order_list() -> QuerySet[Order]:
     """Заказы с покупателем и итогами: `items_count`, `total_amount`.
 
-    Агрегаты по позициям считаются в том же запросе; фильтры по связанным таблицам
-    нужно накладывать через `Exists` (см. `filter_by_category`), иначе дополнительный
-    JOIN размножит строки и исказит суммы.
+    Итоги — коррелированные подзапросы, а не `JOIN … GROUP BY`: PostgreSQL вычисляет их
+    только для строк страницы. При сортировке по дате (по умолчанию) план — обход индекса
+    `ordered_at` с `LIMIT`, и время ответа не зависит от числа заказов в базе. По той же
+    причине фильтры по связанным таблицам не размножают строки (см. `filter_by_category`).
     """
+    items = OrderItem.objects.filter(order=OuterRef("pk")).order_by().values("order")
     return Order.objects.select_related("customer").annotate(
-        items_count=Count("items"),
+        items_count=Coalesce(
+            Subquery(
+                items.annotate(count=Count("pk")).values("count"), output_field=IntegerField()
+            ),
+            0,
+        ),
         total_amount=Coalesce(
-            Sum("items__total_price"),
+            Subquery(items.annotate(total=Sum("total_price")).values("total"), output_field=_MONEY),
             Value(Decimal("0.00")),
-            output_field=DecimalField(max_digits=16, decimal_places=2),
+            output_field=_MONEY,
         ),
     )
 

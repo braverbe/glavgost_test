@@ -72,6 +72,11 @@ services:
   worker:
     <<: *app
     command: ["celery", "-A", "config", "worker", "--loglevel=INFO", "--concurrency=2"]
+    environment:
+      <<: *app-env
+      # С DEBUG=true Django хранит текст последних 9000 SQL-запросов: в долгоживущем воркере
+      # с bulk-вставками это десятки мегабайт (замер: +70 МБ на импорте 500 000 строк).
+      DEBUG: "false"
     depends_on:
       migrate:
         condition: service_completed_successfully
