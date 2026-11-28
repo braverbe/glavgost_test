@@ -41,7 +41,10 @@ erDiagram
         int total_rows
         int imported_rows
         int failed_rows
+        int skipped_rows
         text error_message
+        uuid task_id
+        timestamptz queued_at
         smallint attempts
         timestamptz created_at
         timestamptz started_at
