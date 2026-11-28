@@ -111,6 +111,9 @@ def _to_aware_datetime(value: object) -> object:
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
 
 
+_ALLOWED_STATUSES: Final = ", ".join(OrderStatus.values)
+
+
 def _to_status(value: object) -> OrderStatus:
     normalized = value.strip().lower() if isinstance(value, str) else None
     if normalized is None or normalized not in OrderStatus.values:
@@ -118,9 +121,6 @@ def _to_status(value: object) -> OrderStatus:
             "order_status", "Допустимые значения: {allowed}.", {"allowed": _ALLOWED_STATUSES}
         )
     return OrderStatus(normalized)
-
-
-_ALLOWED_STATUSES: Final = ", ".join(OrderStatus.values)
 
 
 def _parse_decimal(value: str) -> Decimal:

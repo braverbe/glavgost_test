@@ -6,6 +6,9 @@ from django.utils import timezone
 
 from apps.imports.enums import ImportErrorPolicy
 
+#: Django и так обрезает имя загруженного файла до 255 символов (с сохранением расширения).
+FILE_NAME_MAX_LENGTH = 255
+
 
 class ImportJobStatus(models.TextChoices):
     PENDING = "pending", "В очереди"
@@ -28,7 +31,7 @@ class ImportJob(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     file = models.FileField("файл", upload_to=import_file_path, max_length=255)
-    original_file_name = models.CharField("имя загруженного файла", max_length=255)
+    original_file_name = models.CharField("имя загруженного файла", max_length=FILE_NAME_MAX_LENGTH)
     status = models.CharField(
         "статус",
         max_length=16,

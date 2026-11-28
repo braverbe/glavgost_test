@@ -54,6 +54,8 @@ jobs:
       - run: uv sync --locked
       - name: Check that migrations are up to date
         run: uv run python manage.py makemigrations --check --dry-run
+      - name: Validate OpenAPI schema
+        run: uv run python manage.py spectacular --validate --fail-on-warn --file /dev/null
       - run: uv run pytest --cov --cov-report=term
 
   docker:

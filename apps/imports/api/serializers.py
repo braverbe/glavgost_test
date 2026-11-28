@@ -1,11 +1,12 @@
 from rest_framework import serializers
 
-from apps.imports.models import ImportJob, ImportRowError
+from apps.imports.models import FILE_NAME_MAX_LENGTH, ImportJob, ImportRowError
 from apps.imports.validators import validate_import_file
 
 
 class ImportUploadSerializer(serializers.Serializer[None]):
     file = serializers.FileField(
+        max_length=FILE_NAME_MAX_LENGTH,
         validators=[validate_import_file],
         help_text="Файл .xlsx с историей заказов (формат — docs/import.md).",
     )

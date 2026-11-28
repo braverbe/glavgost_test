@@ -7,7 +7,9 @@ from typing import Any
 
 import pytest
 from django.core.files.base import ContentFile
+from django.core.files.uploadedfile import SimpleUploadedFile
 from pytest_django.fixtures import Settings
+from rest_framework.test import APIClient
 
 from apps.imports import pipeline, strategies, writer
 from apps.imports.exceptions import UnreadableFileError
@@ -175,3 +177,17 @@ class TestFailures:
         job.refresh_from_db()
         assert job.error_policy == "abort_on_error"
         assert job.status == ImportJobStatus.FAILED
+
+
+class TestUploadValidation:
+    def test_overlong_file_name_is_truncated_not_rejected(self) -> None:
+        """Django обрезает имя загруженного файла до 255 символов с сохранением расширения."""
+        name = "x" * 300 + ".xlsx"
+        file = SimpleUploadedFile(name, build_xlsx(dataset.ORD_1))
+
+        response = APIClient().post("/api/v1/imports/", {"file": file}, format="multipart")
+
+        assert response.status_code == 202
+        stored_name = ImportJob.objects.get().original_file_name
+        assert len(stored_name) == 255
+        assert stored_name.endswith(".xlsx")
