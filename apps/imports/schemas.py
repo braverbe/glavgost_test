@@ -42,25 +42,31 @@ class Column:
     required: bool = True
 
 
+#: Первый алиас — заголовок в сгенерированном файле (sample_data). Новое название колонки —
+#: ещё одна строка здесь (ADR-0009); регистр, пробелы, `_` и `-` значения не имеют.
 COLUMNS: Final = (
-    Column("order_number", ("Номер заказа",)),
-    Column("ordered_at", ("Дата заказа",)),
-    Column("status", ("Статус",)),
-    Column("customer_id", ("ID покупателя",)),
-    Column("customer_name", ("Покупатель",)),
-    Column("customer_email", ("Email",), required=False),
-    Column("customer_city", ("Город",), required=False),
-    Column("product_sku", ("Артикул", "SKU")),
-    Column("product_name", ("Товар",)),
-    Column("category", ("Категория",)),
-    Column("quantity", ("Количество",)),
-    Column("unit_price", ("Цена",)),
+    Column("order_number", ("Номер заказа", "№ заказа", "order_id", "order_no")),
+    Column("ordered_at", ("Дата заказа", "Дата", "order_date", "date")),
+    Column("status", ("Статус", "Статус заказа", "order_status", "state")),
+    Column("customer_id", ("ID покупателя", "ID клиента", "client_id")),
+    Column("customer_name", ("Покупатель", "Клиент", "customer", "client", "client_name")),
+    Column("customer_email", ("Email", "E-mail", "Почта"), required=False),
+    Column("customer_city", ("Город", "city"), required=False),
+    Column("product_sku", ("Артикул", "SKU", "Код товара", "product_code")),
+    Column("product_name", ("Товар", "Наименование", "product")),
+    Column("category", ("Категория", "Категория товара", "category_name", "product_category")),
+    Column("quantity", ("Количество", "Кол-во", "qty")),
+    Column("unit_price", ("Цена", "Цена за единицу", "price")),
 )
+
+_HEADER_SEPARATORS: Final = str.maketrans("_-", "  ")
 
 
 def normalize_header(value: object) -> str:
-    """Без учёта регистра, с обрезанными краями и схлопнутыми пробелами."""
-    return " ".join(str(value).split()).casefold() if value is not None else ""
+    """Без учёта регистра; пробелы, `_` и `-` равнозначны, повторы схлопнуты, края обрезаны."""
+    if value is None:
+        return ""
+    return " ".join(str(value).translate(_HEADER_SEPARATORS).split()).casefold()
 
 
 _FIELD_BY_HEADER: Final = {

@@ -8,7 +8,14 @@ import pytest
 
 from apps.imports.exceptions import InvalidHeaderError
 from apps.imports.readers import RawRow
-from apps.imports.schemas import COLUMNS, OrderRow, OrderRowParser, RowError, map_columns
+from apps.imports.schemas import (
+    COLUMNS,
+    OrderRow,
+    OrderRowParser,
+    RowError,
+    map_columns,
+    normalize_header,
+)
 from apps.orders.models import OrderStatus
 
 FIELDS = tuple(column.field for column in COLUMNS)
@@ -68,6 +75,27 @@ class TestMapColumns:
     def test_rejects_two_columns_for_one_field(self) -> None:
         with pytest.raises(InvalidHeaderError, match="product_sku"):
             map_columns([*FIELDS, "Артикул"])
+
+    @pytest.mark.parametrize(
+        "header",
+        [
+            ["order_id", "date", "state", "client_id", "client_name", "e-mail", "city",
+             "SKU", "product", "category_name", "qty", "price"],
+            ["Order ID", "Order Date", "Order-Status", "Customer ID", "Customer", "EMAIL", "City",
+             "Product Code", "Product Name", "Product Category", "Quantity", "Unit Price"],
+            ["№ заказа", "Дата", "Статус заказа", "ID клиента", "Клиент", "Почта", "Город",
+             "Код товара", "Наименование", "Категория товара", "Кол-во", "Цена за единицу"],
+        ],
+    )  # fmt: skip
+    def test_understands_headers_of_typical_exports(self, header: list[str]) -> None:
+        assert map_columns(header) == {field: index for index, field in enumerate(FIELDS)}
+
+    def test_every_header_name_belongs_to_one_field(self) -> None:
+        names = [
+            normalize_header(name) for column in COLUMNS for name in (column.field, *column.aliases)
+        ]
+
+        assert sorted(names) == sorted(set(names))
 
     def test_empty_header_is_missing_everything(self) -> None:
         with pytest.raises(InvalidHeaderError, match="order_number"):
