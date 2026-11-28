@@ -84,9 +84,13 @@ def map_columns(header: Sequence[object]) -> dict[str, int]:
         if field := _FIELD_BY_HEADER.get(normalize_header(cell)):
             positions.setdefault(field, []).append(index)
 
-    if duplicated := [field for field, indexes in positions.items() if len(indexes) > 1]:
+    if duplicated := {field: indexes for field, indexes in positions.items() if len(indexes) > 1}:
+        conflicts = (
+            f"{field} ({', '.join(f'«{str(header[index]).strip()}»' for index in indexes)})"
+            for field, indexes in duplicated.items()
+        )
         raise InvalidHeaderError(
-            f"Несколько колонок сопоставлены с одним полем: {', '.join(duplicated)}."
+            f"Несколько колонок сопоставлены с одним полем: {', '.join(conflicts)}."
         )
     if missing := [c.field for c in COLUMNS if c.required and c.field not in positions]:
         raise InvalidHeaderError(f"Нет обязательных колонок: {', '.join(missing)}.")

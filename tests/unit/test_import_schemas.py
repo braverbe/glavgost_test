@@ -76,6 +76,12 @@ class TestMapColumns:
         with pytest.raises(InvalidHeaderError, match="product_sku"):
             map_columns([*FIELDS, "Артикул"])
 
+    def test_conflict_names_the_columns_of_the_file(self) -> None:
+        header = [*(f for f in FIELDS if f != "customer_name"), "client", " Client_Name "]
+
+        with pytest.raises(InvalidHeaderError, match=r"customer_name \(«client», «Client_Name»\)"):
+            map_columns(header)
+
     @pytest.mark.parametrize(
         "header",
         [
