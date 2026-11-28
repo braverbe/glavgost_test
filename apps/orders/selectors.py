@@ -19,7 +19,8 @@ from django.db.models.functions import Coalesce
 
 from apps.orders.models import Order, OrderItem
 
-_MONEY: Final[DecimalField[Decimal, Decimal]] = DecimalField(max_digits=16, decimal_places=2)
+# Тип результата подзапроса; разрядность суммы заказа не ограничиваем (см. сериализатор).
+_MONEY: Final[DecimalField[Decimal, Decimal]] = DecimalField(max_digits=None, decimal_places=2)
 
 
 def order_list() -> QuerySet[Order]:

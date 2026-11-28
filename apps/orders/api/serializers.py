@@ -18,8 +18,10 @@ class OrderItemSerializer(serializers.ModelSerializer[OrderItem]):
 class OrderListSerializer(serializers.ModelSerializer[Order]):
     customer = CustomerShortSerializer(read_only=True)
     items_count = serializers.IntegerField(read_only=True, help_text="Число позиций в заказе.")
+    # Без ограничения разрядов: каждая позиция ограничена numeric(14,2), а сумма многих
+    # позиций — нет, и DecimalField(max_digits=…) ответил бы 500 на большом заказе.
     total_amount = serializers.DecimalField(
-        max_digits=16, decimal_places=2, read_only=True, help_text="Сумма позиций заказа."
+        max_digits=None, decimal_places=2, read_only=True, help_text="Сумма позиций заказа."
     )
 
     class Meta:
