@@ -65,7 +65,8 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**/*.py" = ["S101", "S105", "S106"]  # assert и тестовые «секреты» в тестах допустимы
+# assert и тестовые «секреты» в тестах допустимы; naive datetime — так значения лежат в ячейках Excel
+"tests/**/*.py" = ["S101", "S105", "S106", "DTZ001"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["apps", "config", "tests"]
