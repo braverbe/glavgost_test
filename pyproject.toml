@@ -1,0 +1,124 @@
+[project]
+name = "orders-analytics"
+version = "0.1.0"
+description = "Импорт истории заказов интернет-магазина из XLSX и аналитика по ним (Django + DRF)."
+readme = "README.md"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "celery[redis]>=5.7.0",
+    "dj-database-url>=3.1.2",
+    "django>=5.2,<5.3",
+    "django-filter>=26.2",
+    "djangorestframework>=3.18.3",
+    "drf-spectacular>=0.30.0",
+    "gunicorn>=27.0.1",
+    "openpyxl>=3.1.5",
+    "psycopg[binary]>=3.3.9",
+    "pydantic-settings>=2.16.3",
+    "whitenoise>=6.12.0",
+]
+
+[dependency-groups]
+dev = [
+    "celery-types>=0.26.0",
+    "django-stubs[compatible-mypy]>=5.2,<5.3",
+    "djangorestframework-stubs>=3.16.9",
+    "pre-commit>=4.7.0",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "pytest-django>=4.14.0",
+    "pytest-env>=1.8.8",
+    "ruff>=0.17.6",
+    "types-openpyxl>=3.1.5.20261122",
+]
+
+[tool.uv]
+package = false
+
+# ---------------------------------------------------------------- ruff
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+extend-exclude = ["**/migrations/*.py"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W",   # pycodestyle
+    "F",        # pyflakes
+    "I",        # isort
+    "N",        # pep8-naming
+    "UP",       # pyupgrade
+    "B",        # bugbear
+    "C4",       # comprehensions
+    "DJ",       # django
+    "DTZ",      # naive datetimes
+    "SIM",      # simplify
+    "PTH",      # pathlib over os.path
+    "T20",      # no print()
+    "S",        # bandit (security)
+    "RET",      # return statements
+    "PIE",
+    "RUF",
+]
+ignore = [
+    "RUF001", "RUF002", "RUF003",  # кириллица в строках/докстрингах/комментариях — это норма
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["S101", "S105", "S106"]  # assert и тестовые «секреты» в тестах допустимы
+
+[tool.ruff.lint.isort]
+known-first-party = ["apps", "config", "tests"]
+
+# ---------------------------------------------------------------- mypy
+[tool.mypy]
+python_version = "3.13"
+plugins = ["mypy_django_plugin.main", "mypy_drf_plugin.main"]
+strict = true
+warn_unreachable = true
+exclude = ["/migrations/"]
+
+[[tool.mypy.overrides]]
+module = ["tests.*"]
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+
+[[tool.mypy.overrides]]
+module = ["dj_database_url.*", "django_filters.*", "drf_spectacular.*"]
+ignore_missing_imports = true
+
+[tool.django-stubs]
+django_settings_module = "config.settings"
+
+# ---------------------------------------------------------------- pytest
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "config.settings"
+testpaths = ["tests"]
+addopts = ["--strict-markers", "--strict-config", "-ra"]
+markers = [
+    "acceptance: black-box тесты контракта API (из ветки spec, не меняются при реализации)",
+]
+filterwarnings = [
+    "error::RuntimeWarning",
+    # STATIC_ROOT появляется только после collectstatic (в образе); в тестах статика не нужна.
+    "ignore:No directory at:UserWarning",
+]
+
+[tool.pytest_env]
+# Значения по умолчанию для тестов. skip_if_set — переменные, уже заданные в окружении
+# (CI, docker), имеют приоритет: так одни и те же тесты работают и локально, и в контейнере.
+SECRET_KEY = { value = "test-secret-key-not-for-production", skip_if_set = true }
+DATABASE_URL = { value = "postgres://orders:orders@localhost:5432/orders", skip_if_set = true }
+CELERY_BROKER_URL = { value = "redis://localhost:6379/0", skip_if_set = true }
+CELERY_TASK_ALWAYS_EAGER = "true"
+DEBUG = "false"
+
+# ---------------------------------------------------------------- coverage
+[tool.coverage.run]
+source = ["apps", "config"]
+omit = ["*/migrations/*", "config/asgi.py", "config/wsgi.py"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError"]

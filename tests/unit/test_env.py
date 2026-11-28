@@ -1,0 +1,68 @@
+"""Тесты типизированной конфигурации из переменных окружения."""
+
+import pytest
+from pydantic import ValidationError
+
+from config.env import AppSettings
+
+REQUIRED_ENV = {
+    "SECRET_KEY": "secret",
+    "DATABASE_URL": "postgres://user:pass@db:5432/orders",
+}
+
+
+@pytest.fixture
+def clean_env(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
+    """Окружение только с обязательными переменными и без чтения .env-файла."""
+    for name in AppSettings.model_fields:
+        monkeypatch.delenv(name.upper(), raising=False)
+    for name, value in REQUIRED_ENV.items():
+        monkeypatch.setenv(name, value)
+    return monkeypatch
+
+
+def build_settings() -> AppSettings:
+    return AppSettings(_env_file=None)  # type: ignore[call-arg]
+
+
+def test_reads_values_from_environment(clean_env: pytest.MonkeyPatch) -> None:
+    clean_env.setenv("DEBUG", "true")
+    clean_env.setenv("API_PAGE_SIZE", "25")
+
+    app_settings = build_settings()
+
+    assert app_settings.debug is True
+    assert app_settings.api_page_size == 25
+    assert app_settings.secret_key.get_secret_value() == "secret"
+
+
+def test_allowed_hosts_accepts_comma_separated_string(clean_env: pytest.MonkeyPatch) -> None:
+    clean_env.setenv("ALLOWED_HOSTS", "api.example.com, localhost ,")
+
+    assert build_settings().allowed_hosts == ["api.example.com", "localhost"]
+
+
+def test_missing_required_variable_fails_fast(clean_env: pytest.MonkeyPatch) -> None:
+    clean_env.delenv("SECRET_KEY")
+
+    with pytest.raises(ValidationError, match="secret_key"):
+        build_settings()
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("DATABASE_URL", "mysql://user:pass@db/orders"),
+        ("API_PAGE_SIZE", "0"),
+        ("LOG_LEVEL", "VERBOSE"),
+    ],
+)
+def test_invalid_value_fails_fast(clean_env: pytest.MonkeyPatch, name: str, value: str) -> None:
+    clean_env.setenv(name, value)
+
+    with pytest.raises(ValidationError):
+        build_settings()
+
+
+def test_secret_key_is_not_leaked_in_repr(clean_env: pytest.MonkeyPatch) -> None:
+    assert "secret" not in repr(build_settings().secret_key)
