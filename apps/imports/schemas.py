@@ -4,6 +4,7 @@
 на выходе — типизированная строка или ошибки по полям.
 """
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
@@ -104,6 +105,19 @@ def _to_identifier(value: object) -> object:
     return value
 
 
+_RUSSIAN_DATETIME: Final = re.compile(
+    r"(\d{1,2})\.(\d{1,2})\.(\d{4})(?: (\d{1,2}):(\d{2})(?::(\d{2}))?)?", re.ASCII
+)
+
+
+def _parse_datetime(value: str) -> datetime:
+    """ISO 8601 или `31.01.2026[ 10:00[:00]]`. Бросает `ValueError`."""
+    if match := _RUSSIAN_DATETIME.fullmatch(value):
+        day, month, year, hour, minute, second = (int(part or 0) for part in match.groups())
+        return datetime(year, month, day, hour, minute, second, tzinfo=UTC)
+    return datetime.fromisoformat(value)
+
+
 def _to_utc_datetime(value: object) -> object:
     if isinstance(value, datetime):
         parsed = value
@@ -111,11 +125,11 @@ def _to_utc_datetime(value: object) -> object:
         parsed = datetime.combine(value, time.min)
     elif isinstance(value, str):
         try:
-            parsed = datetime.fromisoformat(value.strip())
+            parsed = _parse_datetime(value.strip())
         except ValueError:
             raise PydanticCustomError(
                 "datetime_format",
-                "Ожидается дата Excel или строка ISO 8601, например 2026-01-31T10:00:00.",
+                "Ожидается дата Excel или строка вида 2026-01-31T10:00:00 либо 31.01.2026 10:00.",
             ) from None
     else:
         raise PydanticCustomError("datetime_type", "Ожидается дата или дата и время.")
@@ -130,20 +144,30 @@ def _to_utc_datetime(value: object) -> object:
     return aware.astimezone(UTC)
 
 
+def _normalize_status(value: str) -> str:
+    return value.strip().casefold().replace("ё", "е")
+
+
 _ALLOWED_STATUSES: Final = ", ".join(OrderStatus.values)
+#: Статус узнаётся по значению (`paid`) и по русскому названию из модели (`Оплачен`).
+_STATUS_BY_NAME: Final = {
+    _normalize_status(name): status
+    for status in OrderStatus
+    for name in (status.value, status.label)
+}
 
 
 def _to_status(value: object) -> OrderStatus:
-    normalized = value.strip().lower() if isinstance(value, str) else None
-    if normalized is None or normalized not in OrderStatus.values:
+    status = _STATUS_BY_NAME.get(_normalize_status(value)) if isinstance(value, str) else None
+    if status is None:
         raise PydanticCustomError(
             "order_status", "Допустимые значения: {allowed}.", {"allowed": _ALLOWED_STATUSES}
         )
-    return OrderStatus(normalized)
+    return status
 
 
 def _parse_decimal(value: str) -> Decimal:
-    cleaned = value.strip().replace("\xa0", "").replace(" ", "").replace(",", ".")
+    cleaned = "".join(value.split()).replace(",", ".")  # split() знает и неразрывные пробелы
     try:
         number = Decimal(cleaned)
     except InvalidOperation:
@@ -186,6 +210,18 @@ def _to_integer(value: object) -> object:
     return value
 
 
+#: Только рубли: сумма в другой валюте молча исказила бы выручку.
+_ROUBLE_SUFFIXES: Final = ("₽", "руб.", "руб", "р.")
+
+
+def _without_roubles(value: str) -> str:
+    text = value.strip()
+    for suffix in _ROUBLE_SUFFIXES:
+        if text[-len(suffix) :].lower() == suffix:
+            return text[: -len(suffix)]
+    return text
+
+
 def _to_decimal(value: object) -> object:
     if isinstance(value, bool):
         raise PydanticCustomError("decimal_type", "Ожидается число.")
@@ -197,7 +233,7 @@ def _to_decimal(value: object) -> object:
     if isinstance(value, int):
         return Decimal(value)
     if isinstance(value, str):
-        return _parse_decimal(value)
+        return _parse_decimal(_without_roubles(value))
     return value
 
 

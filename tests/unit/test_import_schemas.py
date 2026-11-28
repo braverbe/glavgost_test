@@ -115,6 +115,10 @@ class TestValueParsing:
         [
             ("2026-01-10T13:00:00+03:00", datetime(2026, 1, 10, 10, 0, tzinfo=UTC)),
             ("2026-01-10", datetime(2026, 1, 10, tzinfo=UTC)),
+            ("10.01.2026", datetime(2026, 1, 10, tzinfo=UTC)),
+            (" 1.2.2026 ", datetime(2026, 2, 1, tzinfo=UTC)),
+            ("10.01.2026 10:05", datetime(2026, 1, 10, 10, 5, tzinfo=UTC)),
+            ("10.01.2026 10:05:30", datetime(2026, 1, 10, 10, 5, 30, tzinfo=UTC)),
             (date(2026, 1, 10), datetime(2026, 1, 10, tzinfo=UTC)),
             (datetime(2026, 1, 10, 9, tzinfo=timezone(timedelta(hours=-1))),
              datetime(2026, 1, 10, 10, tzinfo=UTC)),
@@ -123,7 +127,9 @@ class TestValueParsing:
     def test_datetime_formats(self, raw: object, expected: datetime) -> None:
         assert parsed(ordered_at=raw).ordered_at == expected
 
-    @pytest.mark.parametrize("raw", ["вчера", "15.01.2026", 45000])
+    @pytest.mark.parametrize(
+        "raw", ["вчера", "31.02.2026", "15.01.26", "01/15/2026", "10.01.2026 25:00", 45000]
+    )
     def test_rejects_unsupported_datetime(self, raw: object) -> None:
         assert set(errors(ordered_at=raw)) == {"ordered_at"}
 
@@ -190,6 +196,10 @@ class TestValueParsing:
             (9999999999.99, Decimal("9999999999.99")),
             ("1 500,50", Decimal("1500.50")),
             ("1\xa0500.50", Decimal("1500.50")),
+            ("1\u202f200,50 ₽", Decimal("1200.50")),
+            ("1 200,50 руб.", Decimal("1200.50")),
+            ("99 РУБ", Decimal("99")),
+            ("99р.", Decimal("99")),
             (0, Decimal("0")),
         ],
     )
@@ -197,7 +207,21 @@ class TestValueParsing:
         assert parsed(unit_price=raw).unit_price == expected
 
     @pytest.mark.parametrize(
-        "raw", [-0.01, "12.345", 12.345, 100 / 3, "abc", "NaN", float("nan"), 10**11, False]
+        "raw",
+        [
+            -0.01,
+            "12.345",
+            12.345,
+            100 / 3,
+            "abc",
+            "NaN",
+            float("nan"),
+            10**11,
+            False,
+            "10 $",
+            "₽",
+            "руб",
+        ],
     )
     def test_rejects_invalid_unit_price(self, raw: object) -> None:
         assert set(errors(unit_price=raw)) == {"unit_price"}
@@ -209,6 +233,23 @@ class TestValueParsing:
 
     def test_status_is_case_insensitive(self) -> None:
         assert parsed(status=" Cancelled ").status is OrderStatus.CANCELLED
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("Новый", OrderStatus.NEW),
+            ("оплачен", OrderStatus.PAID),
+            (" Отправлен ", OrderStatus.SHIPPED),
+            ("ДОСТАВЛЕН", OrderStatus.DELIVERED),
+            ("Отменён", OrderStatus.CANCELLED),
+            ("отменен", OrderStatus.CANCELLED),
+        ],
+    )
+    def test_status_may_be_russian(self, raw: str, expected: OrderStatus) -> None:
+        assert parsed(status=raw).status is expected
+
+    def test_currency_is_not_accepted_in_quantity(self) -> None:
+        assert set(errors(quantity="3 руб.")) == {"quantity"}
 
     def test_strings_are_stripped_and_optional_fields_default_to_empty(self) -> None:
         row = parsed(customer_name="  Анна  ", customer_email=None, customer_city="  ")
