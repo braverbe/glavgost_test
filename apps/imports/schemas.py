@@ -203,6 +203,8 @@ MAX_LINE_TOTAL: Final = Decimal(10) ** (
 #: `PositiveIntegerField` в PostgreSQL — `integer`.
 MAX_QUANTITY: Final = 2_147_483_647
 
+ORDER_NUMBER_MAX_LENGTH: Final = _max_length(Order, "number")
+
 Identifier = Annotated[str, BeforeValidator(_to_identifier), StringConstraints(min_length=1)]
 RequiredText = Annotated[str, StringConstraints(min_length=1)]
 
@@ -212,7 +214,7 @@ class OrderRow(BaseModel):
 
     model_config = ConfigDict(frozen=True, str_strip_whitespace=True, coerce_numbers_to_str=True)
 
-    order_number: Identifier = Field(max_length=_max_length(Order, "number"))
+    order_number: Identifier = Field(max_length=ORDER_NUMBER_MAX_LENGTH)
     ordered_at: Annotated[datetime, BeforeValidator(_to_aware_datetime)]
     status: Annotated[OrderStatus, BeforeValidator(_to_status)]
     customer_id: Identifier = Field(max_length=_max_length(Customer, "external_id"))
@@ -270,6 +272,8 @@ _MESSAGES: Final = {
 class RowError:
     row_number: int
     errors: dict[str, list[str]]
+    #: Номер заказа строки, если сам он корректен: по нему отклоняется весь заказ (ADR-0004).
+    order_number: str | None = None
 
 
 def _message(error: ErrorDetails) -> str:
@@ -310,4 +314,17 @@ class OrderRowParser:
         try:
             return OrderRow.model_validate(data)
         except ValidationError as exc:
-            return RowError(row_number=row.number, errors=format_errors(exc))
+            return RowError(
+                row_number=row.number,
+                errors=format_errors(exc),
+                order_number=self._order_number(row),
+            )
+
+    def _order_number(self, row: RawRow) -> str | None:
+        """Номер заказа невалидной строки — если он сам проходит те же правила, что в `OrderRow`."""
+        index = self._columns["order_number"]
+        value = _to_identifier(row.values[index] if index < len(row.values) else None)
+        if not isinstance(value, str):
+            return None
+        value = value.strip()
+        return value if 0 < len(value) <= ORDER_NUMBER_MAX_LENGTH else None

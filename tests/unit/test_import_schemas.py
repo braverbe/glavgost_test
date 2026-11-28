@@ -217,3 +217,26 @@ class TestDatabaseLimits:
 
         assert set(result) == {"unit_price"}
         assert "Сумма позиции" in result["unit_price"][0]
+
+
+class TestRowErrorOrderNumber:
+    """Номер заказа невалидной строки нужен, чтобы отклонить заказ целиком (ADR-0004)."""
+
+    def test_is_kept_when_order_number_itself_is_valid(self) -> None:
+        result = parse(quantity=0)
+
+        assert isinstance(result, RowError)
+        assert result.order_number == "ORD-1"
+
+    def test_is_normalized_like_valid_values(self) -> None:
+        result = parse(order_number=77.0, quantity=0)
+
+        assert isinstance(result, RowError)
+        assert result.order_number == "77"
+
+    @pytest.mark.parametrize("order_number", [None, "   ", "X" * 65])
+    def test_is_none_when_order_number_is_unusable(self, order_number: object) -> None:
+        result = parse(order_number=order_number, quantity=0)
+
+        assert isinstance(result, RowError)
+        assert result.order_number is None

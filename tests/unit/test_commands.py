@@ -22,17 +22,25 @@ def test_generator_is_deterministic_and_respects_row_count() -> None:
     assert all(len(values) == len(HEADERS) for values in first)
 
 
-def test_generated_file_is_importable(tmp_path: Path) -> None:
-    path = tmp_path / "orders.xlsx"
-    write_orders_file(path, rows=300, seed=1, invalid_ratio=0.05)
-    expected_invalid = sum(
-        1
-        for values in generate_order_rows(rows=300, seed=1, invalid_ratio=0.05)
-        if values[HEADERS.index("Количество")] == 0
+def is_corrupted(values: tuple[object, ...]) -> bool:
+    return (
+        values[HEADERS.index("Количество")] == 0
         or values[HEADERS.index("Цена")] == "бесплатно"
         or values[HEADERS.index("Артикул")] is None
         or values[HEADERS.index("Дата заказа")] == "не дата"
         or values[HEADERS.index("Статус")] == "lost"
+    )
+
+
+def test_generated_file_is_importable(tmp_path: Path) -> None:
+    path = tmp_path / "orders.xlsx"
+    write_orders_file(path, rows=300, seed=1, invalid_ratio=0.05)
+    rows = list(generate_order_rows(rows=300, seed=1, invalid_ratio=0.05))
+    order_of = HEADERS.index("Номер заказа")
+    rejected_orders = {values[order_of] for values in rows if is_corrupted(values)}
+    expected_failed = sum(map(is_corrupted, rows))
+    expected_skipped = sum(
+        1 for values in rows if values[order_of] in rejected_orders and not is_corrupted(values)
     )
 
     call_command("import_orders", str(path))
@@ -40,9 +48,10 @@ def test_generated_file_is_importable(tmp_path: Path) -> None:
     job = ImportJob.objects.get()
     assert job.status == ImportJobStatus.COMPLETED
     assert job.total_rows == 300
-    assert job.failed_rows == expected_invalid > 0
-    assert job.imported_rows == 300 - expected_invalid
-    assert Order.objects.exists()
+    assert job.failed_rows == expected_failed > 0
+    assert job.skipped_rows == expected_skipped > 0
+    assert job.imported_rows == 300 - expected_failed - expected_skipped
+    assert not Order.objects.filter(number__in=rejected_orders).exists()
 
 
 def test_import_command_rejects_unsupported_file(tmp_path: Path) -> None:

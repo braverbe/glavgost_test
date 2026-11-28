@@ -43,7 +43,8 @@ class Command(BaseCommand):
 
         self.stdout.write(
             f"Статус: {job.status}; строк: {job.total_rows:,}, сохранено: {job.imported_rows:,}, "
-            f"невалидных: {job.failed_rows:,}; время: {time.monotonic() - started:.1f} с; "
+            f"невалидных: {job.failed_rows:,}, пропущено (заказ с невалидной строкой): "
+            f"{job.skipped_rows:,}; время: {time.monotonic() - started:.1f} с; "
             f"пиковая память процесса: {_peak_memory_mb():.0f} МБ"
         )
         if job.status == ImportJobStatus.FAILED:

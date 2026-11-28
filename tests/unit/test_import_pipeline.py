@@ -18,10 +18,10 @@ from apps.imports.exceptions import UnreadableFileError
 from apps.imports.models import ImportJob, ImportJobStatus, ImportRowError
 from apps.imports.readers import get_reader
 from apps.imports.services import create_import_job
-from apps.orders.models import Order
+from apps.orders.models import Order, OrderItem
 from tests.acceptance import dataset
 from tests.acceptance.client import build_xlsx, build_zip_that_is_not_xlsx
-from tests.acceptance.dataset import ANNA, PHONE, row
+from tests.acceptance.dataset import ANNA, BORIS, CABLE, PHONE, SHIRT, row
 
 pytestmark = pytest.mark.django_db
 
@@ -333,3 +333,58 @@ class TestConcurrentImportsLocking:
 
         assert job.status == ImportJobStatus.COMPLETED
         assert observe_lock_during_write == [(True, False)] * 3
+
+
+ORDERED_AT = datetime(2026, 1, 10, 10, 0)
+
+
+class TestWholeOrderSkipping:
+    """skip_invalid_rows отклоняет заказ целиком, если в нём есть невалидная строка:
+    частично сохранённый заказ молча искажал бы выручку и средний чек (ADR-0004)."""
+
+    def test_order_with_invalid_row_is_not_saved_partially(self) -> None:
+        broken_ord_2 = row("ORD-2", datetime(2026, 1, 15, 12, 30), "paid", BORIS, SHIRT, 0, 1200)
+
+        job = run(build_xlsx([*dataset.ORD_1, *dataset.ORD_2, broken_ord_2]))
+
+        assert job.status == ImportJobStatus.COMPLETED
+        assert (job.total_rows, job.imported_rows, job.failed_rows, job.skipped_rows) == (
+            5,
+            2,
+            1,
+            2,
+        )
+        assert list(Order.objects.values_list("number", flat=True)) == ["ORD-1"]
+        assert list(
+            ImportRowError.objects.filter(job=job).values_list("row_number", flat=True)
+        ) == [6]
+
+    def test_previously_saved_version_of_order_is_left_untouched(self) -> None:
+        run(build_xlsx(dataset.ORD_1))
+        changed = [
+            row("ORD-1", ORDERED_AT, "delivered", ANNA, PHONE, 5, 50000),
+            row("ORD-1", ORDERED_AT, "delivered", ANNA, CABLE, 0, 500),
+        ]
+
+        job = run(build_xlsx(changed))
+
+        assert (job.imported_rows, job.failed_rows, job.skipped_rows) == (0, 1, 1)
+        quantities = dict(OrderItem.objects.values_list("product__sku", "quantity"))
+        assert quantities == {"SKU-PHONE": 1, "SKU-CABLE": 2}
+
+    def test_order_split_across_chunks_is_skipped_entirely(self, settings: Settings) -> None:
+        settings.IMPORT_CHUNK_SIZE = 1  # битая строка заказа — в последнем чанке
+        broken = row("ORD-1", ORDERED_AT, "delivered", ANNA, SHIRT, 0, 1200)
+
+        job = run(build_xlsx([*dataset.ORD_1, broken]))
+
+        assert (job.imported_rows, job.failed_rows, job.skipped_rows) == (0, 1, 2)
+        assert not Order.objects.exists()
+
+    def test_invalid_row_without_order_number_rejects_only_itself(self) -> None:
+        without_number = (None, *dataset.ORD_6[0][1:])
+
+        job = run(build_xlsx([*dataset.ORD_1, without_number]))
+
+        assert (job.imported_rows, job.failed_rows, job.skipped_rows) == (2, 1, 0)
+        assert list(Order.objects.values_list("number", flat=True)) == ["ORD-1"]

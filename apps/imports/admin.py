@@ -15,6 +15,7 @@ class ImportJobAdmin(admin.ModelAdmin[ImportJob]):
         "total_rows",
         "imported_rows",
         "failed_rows",
+        "skipped_rows",
         "attempts",
         "created_at",
         "finished_at",

@@ -47,6 +47,11 @@ class ImportJob(models.Model):
     total_rows = models.PositiveIntegerField("строк в файле", default=0)
     imported_rows = models.PositiveIntegerField("сохранено строк", default=0)
     failed_rows = models.PositiveIntegerField("невалидных строк", default=0)
+    skipped_rows = models.PositiveIntegerField(
+        "пропущено строк",
+        default=0,
+        help_text="Валидные строки заказов, отклонённых из-за невалидной строки (ADR-0004).",
+    )
     error_message = models.TextField("причина ошибки", blank=True)
     attempts = models.PositiveSmallIntegerField(
         "попыток обработки",

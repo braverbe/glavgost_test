@@ -63,12 +63,13 @@ def run_import_job(job_id: UUID) -> ImportJob | None:
 
     _finish(job, outcome)
     logger.info(
-        "Import job %s finished: status=%s total=%s imported=%s failed=%s in %.1fs",
+        "Import job %s finished: status=%s total=%s imported=%s failed=%s skipped=%s in %.1fs",
         job_id,
         job.status,
         job.total_rows,
         job.imported_rows,
         job.failed_rows,
+        job.skipped_rows,
         time.monotonic() - started,
     )
     return job
@@ -126,5 +127,6 @@ def _finish(job: ImportJob, outcome: ImportOutcome) -> None:
             "total_rows",
             "imported_rows",
             "failed_rows",
+            "skipped_rows",
         ]
     )

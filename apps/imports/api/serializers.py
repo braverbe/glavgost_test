@@ -23,6 +23,7 @@ class ImportJobSerializer(serializers.ModelSerializer[ImportJob]):
             "total_rows",
             "imported_rows",
             "failed_rows",
+            "skipped_rows",
             "error_message",
             "created_at",
             "started_at",
