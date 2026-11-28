@@ -147,13 +147,25 @@ def _parse_decimal(value: str) -> Decimal:
     return number
 
 
+#: Заведомо больше любой целой колонки БД.
+_MAX_INTEGER_DIGITS: Final = 20
+
+
 def _to_integer(value: object) -> object:
     """`3`, `3.0`, `"3"` → 3; `2.5` и `"abc"` — ошибка."""
     if isinstance(value, bool):
         raise PydanticCustomError("int_type", "Ожидается целое число.")
     if isinstance(value, float | str):
         number = _parse_decimal(value) if isinstance(value, str) else Decimal(repr(value))
-        if not number.is_finite() or number != number.to_integral_value():
+        if not number.is_finite():
+            raise PydanticCustomError("int_type", "Ожидается целое число.")
+        # Порядок проверяется до int(): `int(Decimal("1e9000000"))` считается минутами внутри
+        # одного вызова C, и мягкий лимит времени задачи не может его прервать.
+        if number.adjusted() >= _MAX_INTEGER_DIGITS:
+            raise PydanticCustomError(
+                "int_too_large", "Не более {max_digits} цифр.", {"max_digits": _MAX_INTEGER_DIGITS}
+            )
+        if number != number.to_integral_value():
             raise PydanticCustomError("int_type", "Ожидается целое число.")
         return int(number)
     return value

@@ -1,5 +1,6 @@
 """Сопоставление заголовков и валидация значений строки файла."""
 
+import time
 from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -138,6 +139,15 @@ class TestValueParsing:
     @pytest.mark.parametrize("raw", [0, -1, 2.5, "abc", "2.5", True, float("inf")])
     def test_rejects_invalid_quantity(self, raw: object) -> None:
         assert set(errors(quantity=raw)) == {"quantity"}
+
+    @pytest.mark.parametrize("raw", ["1e1000000", "-1e1000000", "0e1000000", "9" * 100_000, 1e308])
+    def test_huge_quantity_is_rejected_without_computing_it(self, raw: object) -> None:
+        started = time.perf_counter()
+
+        assert errors(quantity=raw) == {"quantity": ["Не более 20 цифр."]}
+
+        # int() от такого числа считается секунды и минуты, и лимит времени задачи его не прервёт
+        assert time.perf_counter() - started < 0.5
 
     @pytest.mark.parametrize(
         ("raw", "expected"),
