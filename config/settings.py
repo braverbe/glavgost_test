@@ -136,6 +136,8 @@ SPECTACULAR_SETTINGS = {
     "COMPONENT_SPLIT_REQUEST": True,
     # Схемы ошибок drf-standardized-errors: стабильные имена enum'ов в OpenAPI.
     "ENUM_NAME_OVERRIDES": {
+        "OrderStatusEnum": "apps.orders.models.OrderStatus",
+        "ImportJobStatusEnum": "apps.imports.models.ImportJobStatus",
         "ValidationErrorEnum": f"{_ERRORS_ENUMS}.ValidationErrorEnum.choices",
         "ClientErrorEnum": f"{_ERRORS_ENUMS}.ClientErrorEnum.choices",
         "ServerErrorEnum": f"{_ERRORS_ENUMS}.ServerErrorEnum.choices",
