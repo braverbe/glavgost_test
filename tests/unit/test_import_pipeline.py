@@ -213,6 +213,20 @@ class TestRowsBeyondDatabaseLimits:
         assert list(Order.objects.values_list("number", flat=True)) == ["ORD-1"]
 
 
+class TestUnreadableDates:
+    """`timestamptz` хранит годы, которых нет в `datetime`: записать можно, прочитать — нет."""
+
+    def test_do_not_break_reading_after_import(self, api_client: APIClient) -> None:
+        after_year_9999 = row("ORD-Y10K", "9999-12-31T23:59:59-12:00", "new", ANNA, PHONE, 1, 100)
+        before_christ = row("ORD-BC", "0001-01-01T00:00:00+14:00", "new", ANNA, PHONE, 1, 100)
+
+        job = run(build_xlsx([*dataset.ORD_1, after_year_9999, before_christ]))
+
+        assert (job.status, job.imported_rows, job.failed_rows) == ("completed", 2, 2)
+        for url in ("/api/v1/orders/", "/api/v1/analytics/revenue-by-period/"):
+            assert api_client.get(url).status_code == 200
+
+
 class TestWorkerLoss:
     """Замечание 3 ревью: задача не должна теряться при гибели процесса воркера
     и не должна зацикливаться, если процесс гибнет на каждой попытке."""

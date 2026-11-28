@@ -98,6 +98,39 @@ class TestValueParsing:
     def test_rejects_unsupported_datetime(self, raw: object) -> None:
         assert set(errors(ordered_at=raw)) == {"ordered_at"}
 
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            "1999-12-31T23:59:59",
+            "2100-01-01",
+            datetime(1900, 1, 1),
+            # границы datetime: после перевода в UTC это год до н. э. и год 10000
+            "0001-01-01T00:00:00+14:00",
+            "9999-12-31T23:59:59-12:00",
+            # по местному времени год допустимый, по UTC — уже нет
+            "2000-01-01T00:00:00+03:00",
+            "2099-12-31T23:00:00-03:00",
+        ],
+    )
+    def test_rejects_datetime_out_of_range(self, raw: object) -> None:
+        assert errors(ordered_at=raw) == {
+            "ordered_at": ["Дата должна быть с 2000 по 2099 год (UTC)."]
+        }
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("2000-01-01", datetime(2000, 1, 1, tzinfo=UTC)),
+            ("2099-12-31T23:59:59", datetime(2099, 12, 31, 23, 59, 59, tzinfo=UTC)),
+            ("1999-12-31T22:00:00-03:00", datetime(2000, 1, 1, 1, tzinfo=UTC)),
+        ],
+    )
+    def test_accepts_datetime_on_range_bounds(self, raw: object, expected: datetime) -> None:
+        ordered_at = parsed(ordered_at=raw).ordered_at
+
+        assert ordered_at == expected
+        assert ordered_at.tzinfo is UTC
+
     @pytest.mark.parametrize(("raw", "expected"), [(3, 3), (3.0, 3), ("3", 3), (" 3,0 ", 3)])
     def test_quantity_accepts_integral_values(self, raw: object, expected: int) -> None:
         assert parsed(quantity=raw).quantity == expected

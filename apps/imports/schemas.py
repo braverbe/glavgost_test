@@ -30,7 +30,7 @@ from apps.catalog.models import Category, Product
 from apps.customers.models import Customer
 from apps.imports.exceptions import InvalidHeaderError
 from apps.imports.readers.base import RawRow, is_blank
-from apps.orders.models import Order, OrderItem, OrderStatus
+from apps.orders.models import ORDERED_AT_MAX, ORDERED_AT_MIN, Order, OrderItem, OrderStatus
 
 # ------------------------------------------------------------------------------ columns
 
@@ -98,7 +98,7 @@ def _to_identifier(value: object) -> object:
     return value
 
 
-def _to_aware_datetime(value: object) -> object:
+def _to_utc_datetime(value: object) -> object:
     if isinstance(value, datetime):
         parsed = value
     elif isinstance(value, date):
@@ -113,7 +113,15 @@ def _to_aware_datetime(value: object) -> object:
             ) from None
     else:
         raise PydanticCustomError("datetime_type", "Ожидается дата или дата и время.")
-    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+    aware = parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+    # Диапазон проверяется до перевода в UTC: у границ datetime перевод бросил бы OverflowError.
+    if not ORDERED_AT_MIN <= aware < ORDERED_AT_MAX:
+        raise PydanticCustomError(
+            "datetime_out_of_range",
+            "Дата должна быть с {first_year} по {last_year} год (UTC).",
+            {"first_year": ORDERED_AT_MIN.year, "last_year": ORDERED_AT_MAX.year - 1},
+        )
+    return aware.astimezone(UTC)
 
 
 _ALLOWED_STATUSES: Final = ", ".join(OrderStatus.values)
@@ -215,7 +223,7 @@ class OrderRow(BaseModel):
     model_config = ConfigDict(frozen=True, str_strip_whitespace=True, coerce_numbers_to_str=True)
 
     order_number: Identifier = Field(max_length=ORDER_NUMBER_MAX_LENGTH)
-    ordered_at: Annotated[datetime, BeforeValidator(_to_aware_datetime)]
+    ordered_at: Annotated[datetime, BeforeValidator(_to_utc_datetime)]
     status: Annotated[OrderStatus, BeforeValidator(_to_status)]
     customer_id: Identifier = Field(max_length=_max_length(Customer, "external_id"))
     customer_name: RequiredText = Field(max_length=_max_length(Customer, "name"))
