@@ -1,5 +1,7 @@
 """Тесты типизированной конфигурации из переменных окружения."""
 
+from typing import Any
+
 import pytest
 from pydantic import ValidationError
 
@@ -80,3 +82,11 @@ def test_unknown_import_error_policy_fails_fast(clean_env: pytest.MonkeyPatch) -
 
     with pytest.raises(ValidationError, match="import_error_policy"):
         build_settings()
+
+
+def test_test_environment_is_pinned(settings: Any) -> None:
+    """Тесты не зависят от .env и окружения хоста: поведение задано в [tool.pytest_env]."""
+    assert settings.IMPORT_ERROR_POLICY == "skip_invalid_rows"
+    assert settings.IMPORT_CHUNK_SIZE == 2000
+    assert settings.API_PAGE_SIZE == 50
+    assert settings.DEBUG is False
