@@ -132,7 +132,9 @@ class TestValueParsing:
         assert ordered_at == expected
         assert ordered_at.tzinfo is UTC
 
-    @pytest.mark.parametrize(("raw", "expected"), [(3, 3), (3.0, 3), ("3", 3), (" 3,0 ", 3)])
+    @pytest.mark.parametrize(
+        ("raw", "expected"), [(3, 3), (3.0, 3), (2.9999999999999996, 3), ("3", 3), (" 3,0 ", 3)]
+    )
     def test_quantity_accepts_integral_values(self, raw: object, expected: int) -> None:
         assert parsed(quantity=raw).quantity == expected
 
@@ -154,6 +156,10 @@ class TestValueParsing:
         [
             (500.5, Decimal("500.5")),
             (33.35, Decimal("33.35")),
+            # результат формулы: Excel хранит 17 цифр, а показывает и считает точными 15
+            (0.30000000000000004, Decimal("0.3")),
+            (59.970000000000006, Decimal("59.97")),
+            (9999999999.99, Decimal("9999999999.99")),
             ("1 500,50", Decimal("1500.50")),
             ("1\xa0500.50", Decimal("1500.50")),
             (0, Decimal("0")),
@@ -162,7 +168,9 @@ class TestValueParsing:
     def test_unit_price_formats(self, raw: object, expected: Decimal) -> None:
         assert parsed(unit_price=raw).unit_price == expected
 
-    @pytest.mark.parametrize("raw", [-0.01, "12.345", "abc", "NaN", 10**11, False])
+    @pytest.mark.parametrize(
+        "raw", [-0.01, "12.345", 12.345, 100 / 3, "abc", "NaN", float("nan"), 10**11, False]
+    )
     def test_rejects_invalid_unit_price(self, raw: object) -> None:
         assert set(errors(unit_price=raw)) == {"unit_price"}
 

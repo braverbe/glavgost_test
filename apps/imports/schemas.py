@@ -147,6 +147,15 @@ def _parse_decimal(value: str) -> Decimal:
     return number
 
 
+def _float_to_decimal(value: float) -> Decimal:
+    """float из ячейки → Decimal с 15 значащими цифрами — это точность самого Excel.
+
+    Результат формулы хранится с «хвостом» двоичной дроби (59.970000000000006), хотя Excel
+    показывает 59.97. Настоящие знаки (12.345) сохраняются: деньги здесь не округляются.
+    """
+    return Decimal(format(value, ".15g"))
+
+
 #: Заведомо больше любой целой колонки БД.
 _MAX_INTEGER_DIGITS: Final = 20
 
@@ -156,7 +165,7 @@ def _to_integer(value: object) -> object:
     if isinstance(value, bool):
         raise PydanticCustomError("int_type", "Ожидается целое число.")
     if isinstance(value, float | str):
-        number = _parse_decimal(value) if isinstance(value, str) else Decimal(repr(value))
+        number = _parse_decimal(value) if isinstance(value, str) else _float_to_decimal(value)
         if not number.is_finite():
             raise PydanticCustomError("int_type", "Ожидается целое число.")
         # Порядок проверяется до int(): `int(Decimal("1e9000000"))` считается минутами внутри
@@ -172,11 +181,13 @@ def _to_integer(value: object) -> object:
 
 
 def _to_decimal(value: object) -> object:
-    """Excel хранит числа как float: берём кратчайшее представление (500.5, а не 500.4999…)."""
     if isinstance(value, bool):
         raise PydanticCustomError("decimal_type", "Ожидается число.")
     if isinstance(value, float):
-        return _parse_decimal(repr(value))
+        number = _float_to_decimal(value)
+        if not number.is_finite():
+            raise PydanticCustomError("decimal_parsing", "Ожидается число.")
+        return number
     if isinstance(value, int):
         return Decimal(value)
     if isinstance(value, str):
