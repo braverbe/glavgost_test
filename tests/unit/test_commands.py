@@ -11,6 +11,7 @@ from pytest_django.fixtures import Settings
 from apps.imports.models import ImportJob, ImportJobStatus
 from apps.imports.sample_data import HEADERS, generate_order_rows, write_orders_file
 from apps.orders.models import Order
+from config.env import BASE_DIR
 
 pytestmark = pytest.mark.django_db
 
@@ -87,3 +88,17 @@ def test_generate_command_writes_requested_rows(tmp_path: Path) -> None:
     assert rows[0] == HEADERS
     assert len(rows) == 1 + 120
     assert "120" in stdout.getvalue()
+
+
+def test_sample_file_from_readme_is_imported() -> None:
+    """Числа из README («Проверить работу»): образец в репозитории не должен устаревать молча."""
+    call_command("import_orders", str(BASE_DIR / "examples" / "orders_sample.xlsx"))
+
+    job = ImportJob.objects.get()
+    assert job.status == ImportJobStatus.COMPLETED
+    assert (job.total_rows, job.imported_rows, job.failed_rows, job.skipped_rows) == (
+        200,
+        172,
+        7,
+        21,
+    )

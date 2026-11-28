@@ -15,7 +15,8 @@ Django + DRF сервис: импорт истории заказов интер
 
 ## Быстрый старт
 
-Нужен только Docker.
+Нужен только Docker; запросы ниже — через `curl` или Swagger UI. `make` необязателен:
+рядом с каждой целью указана обычная команда.
 
 ```bash
 docker compose up --build
@@ -35,18 +36,19 @@ docker compose up --build
 
 ### Проверить работу за пару минут
 
+В репозитории есть готовый образец [`examples/orders_sample.xlsx`](examples/orders_sample.xlsx):
+200 строк, из них 7 намеренно битых (сохранится 172: ещё 21 строка — из тех же заказов). Его можно загрузить и без терминала — через
+[Swagger UI](http://localhost:8000/api/docs/) (`POST /api/v1/imports/` → Try it out).
+
 ```bash
-# 1. Сгенерировать тяжёлый файл: 500 000 строк, 0.1 % намеренно битых
-make sample-data                     # или: make sample-data ROWS=20000 для быстрой проверки
+# 1. Загрузить образец — ответ 202 и ссылка на задачу в заголовке Location
+curl -i -F "file=@examples/orders_sample.xlsx" http://localhost:8000/api/v1/imports/
 
-# 2. Загрузить — ответ 202 и ссылка на задачу в заголовке Location
-curl -i -F "file=@data/orders.xlsx" http://localhost:8000/api/v1/imports/
-
-# 3. Следить за прогрессом (в skip_invalid_rows — по чанкам, в abort_on_error — в конце)
+# 2. Следить за прогрессом (в skip_invalid_rows — по чанкам, в abort_on_error — в конце)
 curl http://localhost:8000/api/v1/imports/<id>/
 curl http://localhost:8000/api/v1/imports/<id>/errors/      # невалидные строки и причины
 
-# 4. Смотреть данные и отчёты
+# 3. Смотреть данные и отчёты
 curl "http://localhost:8000/api/v1/orders/?status=delivered&date_from=2026-01-01&ordering=-total_amount"
 curl "http://localhost:8000/api/v1/analytics/summary/?date_from=2026-01-01&date_to=2026-03-31"
 curl "http://localhost:8000/api/v1/analytics/top-products/?limit=5&order_by=quantity"
@@ -54,7 +56,19 @@ curl "http://localhost:8000/api/v1/analytics/categories/"
 curl "http://localhost:8000/api/v1/analytics/revenue-by-period/?granularity=month"
 ```
 
-Импорт без HTTP и Celery (тот же сервис, та же задача в БД): `make import-sample`.
+В Windows PowerShell вместо `curl` пишите `curl.exe`.
+
+### Тяжёлый файл
+
+```bash
+# 500 000 строк, 0.1 % намеренно битых, ~30 с            (make sample-data [ROWS=20000])
+docker compose run --rm web python manage.py generate_orders_file data/orders.xlsx --rows 500000 --invalid-ratio 0.001
+
+curl -i -F "file=@data/orders.xlsx" http://localhost:8000/api/v1/imports/
+
+# то же без HTTP и Celery: тот же сервис, та же задача в БД        (make import-sample)
+docker compose run --rm web python manage.py import_orders data/orders.xlsx
+```
 
 ## API
 
@@ -175,9 +189,9 @@ cp .env.example .env             # для запуска без Docker
 uv run pre-commit install        # хуки: ruff, mypy и базовые проверки
 docker compose up -d db          # тестам нужен PostgreSQL
 
-make check                       # ruff + mypy (strict)
-uv run pytest                    # все тесты
-make test                        # то же в контейнере
+uv run ruff check . && uv run ruff format --check . && uv run mypy .     # make check
+uv run pytest                                                            # все тесты
+docker compose run --rm web pytest                                       # make test: в контейнере
 ```
 
 ### Тесты
@@ -201,6 +215,7 @@ apps/orders/    Order, OrderItem
 apps/imports/   ImportJob, ридеры, схема строки, политики, задача, команды
 apps/analytics/ отчёты (selectors + API)
 docs/           спецификация и ADR
+examples/       образец файла заказов
 tests/          acceptance + unit
 ```
 
