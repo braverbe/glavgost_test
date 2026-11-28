@@ -93,6 +93,30 @@ IMPORT_ERROR_POLICY=abort_on_error docker compose up
 
 Политика фиксируется в задаче при её создании и видна в API (`error_policy`).
 
+### Production
+
+Образ `production` (`docker build --target production .`): gunicorn (число воркеров —
+`WEB_CONCURRENCY`, по умолчанию 4), статика через WhiteNoise, Docker `HEALTHCHECK`,
+процесс не от root. Celery worker и beat — тот же образ с командами
+`celery -A config worker` и `celery -A config beat` (beat — ровно один экземпляр).
+
+Обязательны `SECRET_KEY`, `DATABASE_URL`, `CELERY_BROKER_URL`, `ALLOWED_HOSTS`. При
+`DEBUG=false` слабый `SECRET_KEY` (короче 50 символов) не даёт процессу запуститься.
+За reverse proxy с TLS:
+
+| Переменная | Значение | Зачем |
+|---|---|---|
+| `USE_X_FORWARDED_PROTO` | `true` | прокси терминирует TLS и передаёт `X-Forwarded-Proto` |
+| `SECURE_SSL_REDIRECT` | `true` | HTTP → HTTPS (кроме `/health/` для healthcheck) |
+| `SECURE_HSTS_SECONDS` | `31536000` | браузер ходит только по HTTPS |
+| `SECURE_HSTS_INCLUDE_SUBDOMAINS`, `SECURE_HSTS_PRELOAD` | `true` | HSTS для поддоменов и preload-списков |
+| `SESSION_COOKIE_SECURE`, `CSRF_COOKIE_SECURE` | `true` | cookie только по HTTPS |
+| `CSRF_TRUSTED_ORIGINS` | `https://orders.example.com` | origin'ы для форм (админка) |
+| `API_NUM_PROXIES` | `1` | IP клиента для лимита загрузок — из `X-Forwarded-For` за одним прокси |
+| `CACHE_URL` | `redis://…/1` | общий для процессов счётчик лимита загрузок |
+
+CI проверяет такую конфигурацию командой `manage.py check --deploy --fail-level WARNING`.
+
 ## Производительность
 
 Замеры на ноутбуке (Apple Silicon, Docker Desktop), файл из `make sample-data`:

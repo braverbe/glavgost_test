@@ -1,5 +1,6 @@
 """Тесты служебного эндпойнта /health/."""
 
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -30,3 +31,12 @@ def test_openapi_schema_is_generated(api_client: APIClient) -> None:
     response = api_client.get(reverse("schema"))
 
     assert response.status_code == status.HTTP_200_OK
+
+
+def test_health_is_exempt_from_https_redirect(settings: Any) -> None:
+    """Healthcheck контейнера ходит по HTTP изнутри: редирект на HTTPS сломал бы его."""
+    settings.SECURE_SSL_REDIRECT = True
+    client = APIClient()
+
+    assert client.get(reverse("common:health")).status_code == status.HTTP_200_OK
+    assert client.get("/api/v1/orders/").status_code == status.HTTP_301_MOVED_PERMANENTLY

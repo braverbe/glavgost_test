@@ -212,7 +212,19 @@ LOGGING = {
 }
 
 # ------------------------------------------------------------------ Security
+# Значения по умолчанию — для HTTP в dev; production включает HTTPS переменными окружения
+# (см. README, «Production»). CSRF_COOKIE_HTTPONLY не включаем: по документации Django
+# он не даёт защиты, а клиентский JS читает токен из cookie.
 SESSION_COOKIE_HTTPONLY = True
-CSRF_COOKIE_HTTPONLY = True
 X_FRAME_OPTIONS = "DENY"
 SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_SSL_REDIRECT = env.secure_ssl_redirect
+# Healthcheck контейнера ходит по HTTP изнутри — редирект на HTTPS сломал бы его.
+SECURE_REDIRECT_EXEMPT = [r"^health/$"]
+SECURE_HSTS_SECONDS = env.secure_hsts_seconds
+SECURE_HSTS_INCLUDE_SUBDOMAINS = env.secure_hsts_include_subdomains
+SECURE_HSTS_PRELOAD = env.secure_hsts_preload
+SESSION_COOKIE_SECURE = env.session_cookie_secure
+CSRF_COOKIE_SECURE = env.csrf_cookie_secure
+CSRF_TRUSTED_ORIGINS = env.csrf_trusted_origins
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https") if env.use_x_forwarded_proto else None

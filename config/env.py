@@ -14,7 +14,15 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import Field, PositiveInt, PostgresDsn, RedisDsn, SecretStr, field_validator
+from pydantic import (
+    Field,
+    PositiveInt,
+    PostgresDsn,
+    RedisDsn,
+    SecretStr,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 # Перечисление без зависимостей от Django: доменный тип живёт в приложении, а не в конфиге.
@@ -44,6 +52,17 @@ class AppSettings(BaseSettings):
         default_factory=lambda: ["localhost", "127.0.0.1"]
     )
     log_level: LogLevel = "INFO"
+
+    # --- HTTPS и безопасность (manage.py check --deploy без предупреждений в production)
+    secure_ssl_redirect: bool = False
+    secure_hsts_seconds: int = Field(default=0, ge=0)
+    secure_hsts_include_subdomains: bool = False
+    secure_hsts_preload: bool = False
+    session_cookie_secure: bool = False
+    csrf_cookie_secure: bool = False
+    csrf_trusted_origins: Annotated[list[str], NoDecode] = Field(default_factory=list)
+    #: За reverse proxy, который терминирует TLS и передаёт X-Forwarded-Proto.
+    use_x_forwarded_proto: bool = False
 
     # --- Infrastructure
     database_url: PostgresDsn
@@ -83,13 +102,26 @@ class AppSettings(BaseSettings):
             raise ValueError("ожидается «число/период», например 10/minute, или пустая строка")
         return value
 
-    @field_validator("allowed_hosts", mode="before")
+    @field_validator("allowed_hosts", "csrf_trusted_origins", mode="before")
     @classmethod
     def _split_comma_separated(cls, value: object) -> object:
-        """Позволяет задавать список как `ALLOWED_HOSTS=a.com,b.com`."""
+        """Позволяет задавать список через запятую: `ALLOWED_HOSTS=a.com,b.com`."""
         if isinstance(value, str):
             return [host.strip() for host in value.split(",") if host.strip()]
         return value
+
+    @model_validator(mode="after")
+    def _require_strong_secret_key_without_debug(self) -> "AppSettings":
+        """Правила Django security.W009, но как ошибка запуска: слабый ключ в production
+        позволяет подделывать подписи (сессии, токены сброса пароля)."""
+        key = self.secret_key.get_secret_value()
+        weak = len(key) < 50 or len(set(key)) < 5 or key.startswith("django-insecure-")
+        if not self.debug and weak:
+            raise ValueError(
+                "SECRET_KEY слишком слабый для DEBUG=false: нужно не меньше 50 символов, "
+                "не меньше 5 разных и без префикса django-insecure-"
+            )
+        return self
 
 
 @lru_cache(maxsize=1)

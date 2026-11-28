@@ -7,7 +7,8 @@ x-app: &app
     target: development
   environment: &app-env
     DEBUG: "true"
-    SECRET_KEY: dev-secret-key-not-for-production
+    # Не секрет, но длинный: worker и beat работают с DEBUG=false, где короткий ключ запрещён.
+    SECRET_KEY: dev-only-not-a-secret-key-for-docker-compose-0123456789
     ALLOWED_HOSTS: "*"
     DATABASE_URL: postgres://orders:orders@db:5432/orders
     CELERY_BROKER_URL: redis://redis:6379/0
