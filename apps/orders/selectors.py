@@ -1,11 +1,9 @@
 """Сценарии чтения заказов."""
 
 from decimal import Decimal
-from typing import Final
 
 from django.db.models import (
     Count,
-    DecimalField,
     Exists,
     IntegerField,
     OuterRef,
@@ -17,10 +15,10 @@ from django.db.models import (
 )
 from django.db.models.functions import Coalesce
 
+from apps.common.money import money_expression_field
 from apps.orders.models import Order, OrderItem
 
-# Тип результата подзапроса; разрядность суммы заказа не ограничиваем (см. сериализатор).
-_MONEY: Final[DecimalField[Decimal, Decimal]] = DecimalField(max_digits=None, decimal_places=2)
+_MONEY = money_expression_field()
 
 
 def order_list() -> QuerySet[Order]:

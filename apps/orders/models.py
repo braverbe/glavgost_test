@@ -2,6 +2,7 @@ from django.db import models
 from django.db.models import F, Q
 
 from apps.catalog.models import Product
+from apps.common.money import DECIMAL_PLACES
 from apps.customers.models import Customer
 
 
@@ -40,19 +41,26 @@ class Order(models.Model):
 class OrderItem(models.Model):
     """Позиция заказа: товар, количество и цена **на момент заказа**."""
 
+    # Без отдельного индекса: его роль выполняет UNIQUE(order, product) — order в нём первый.
     order = models.ForeignKey(
-        Order, verbose_name="заказ", on_delete=models.CASCADE, related_name="items"
+        Order,
+        verbose_name="заказ",
+        on_delete=models.CASCADE,
+        related_name="items",
+        db_index=False,
     )
     product = models.ForeignKey(
         Product, verbose_name="товар", on_delete=models.PROTECT, related_name="order_items"
     )
     quantity = models.PositiveIntegerField("количество")
-    unit_price = models.DecimalField("цена за единицу", max_digits=12, decimal_places=2)
+    unit_price = models.DecimalField(
+        "цена за единицу", max_digits=12, decimal_places=DECIMAL_PLACES
+    )
     # Считается самой БД: не может разойтись с quantity/unit_price, агрегаты суммируют готовое.
     total_price = models.GeneratedField(
         verbose_name="сумма",
         expression=F("quantity") * F("unit_price"),
-        output_field=models.DecimalField(max_digits=14, decimal_places=2),
+        output_field=models.DecimalField(max_digits=14, decimal_places=DECIMAL_PLACES),
         db_persist=True,
     )
 

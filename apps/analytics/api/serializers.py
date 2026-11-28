@@ -4,11 +4,8 @@ from rest_framework import serializers
 
 from apps.analytics.selectors import Granularity, SalesFilter, TopProductsMetric
 from apps.catalog.models import Category
-
-
-def _money_field(help_text: str) -> serializers.DecimalField:
-    return serializers.DecimalField(max_digits=None, decimal_places=2, help_text=help_text)
-
+from apps.common.dates import INVERTED_RANGE_MESSAGE
+from apps.common.serializers import money_field
 
 # ------------------------------------------------------------------- query parameters
 
@@ -27,7 +24,7 @@ class SalesFilterParamsSerializer(serializers.Serializer[SalesFilter]):
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         date_from, date_to = attrs.get("date_from"), attrs.get("date_to")
         if date_from and date_to and date_from > date_to:
-            raise serializers.ValidationError("date_from не может быть позже date_to.")
+            raise serializers.ValidationError({"date_to": INVERTED_RANGE_MESSAGE})
         return attrs
 
     def to_filter(self) -> SalesFilter:
@@ -59,11 +56,11 @@ class RevenueByPeriodParamsSerializer(SalesFilterParamsSerializer):
 
 
 class SalesSummarySerializer(serializers.Serializer[Any]):
-    total_revenue = _money_field("Выручка без отменённых заказов.")
+    total_revenue = money_field(help_text="Выручка без отменённых заказов.")
     orders_count = serializers.IntegerField()
     items_sold = serializers.IntegerField(help_text="Сумма количества по позициям.")
     customers_count = serializers.IntegerField(help_text="Уникальные покупатели.")
-    average_order_value = _money_field("Средний чек: выручка / число заказов.")
+    average_order_value = money_field(help_text="Средний чек: выручка / число заказов.")
 
 
 class ProductSalesSerializer(serializers.Serializer[Any]):
@@ -73,21 +70,21 @@ class ProductSalesSerializer(serializers.Serializer[Any]):
     category_id = serializers.IntegerField()
     category_name = serializers.CharField()
     quantity_sold = serializers.IntegerField()
-    revenue = _money_field("Выручка по товару.")
+    revenue = money_field(help_text="Выручка по товару.")
     orders_count = serializers.IntegerField()
 
 
 class CategorySalesSerializer(serializers.Serializer[Any]):
     category_id = serializers.IntegerField()
     category_name = serializers.CharField()
-    revenue = _money_field("Выручка по категории.")
+    revenue = money_field(help_text="Выручка по категории.")
     quantity_sold = serializers.IntegerField()
     orders_count = serializers.IntegerField()
 
 
 class PeriodRevenueSerializer(serializers.Serializer[Any]):
     period = serializers.DateField(help_text="Начало периода (UTC).")
-    revenue = _money_field("Выручка за период.")
+    revenue = money_field(help_text="Выручка за период.")
     orders_count = serializers.IntegerField()
 
 

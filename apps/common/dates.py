@@ -4,6 +4,8 @@ from datetime import UTC, date, datetime, time, timedelta
 
 from django.db.models import Q
 
+INVERTED_RANGE_MESSAGE = "Дата окончания периода раньше даты начала."
+
 
 def date_range_q(field: str, *, date_from: date | None, date_to: date | None) -> Q:
     """Фильтр по datetime-полю для периода дат, **обе границы включительно**.

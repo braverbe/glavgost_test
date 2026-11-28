@@ -179,8 +179,6 @@ SPECTACULAR_SETTINGS = {
 CELERY_BROKER_URL = str(env.celery_broker_url)
 CELERY_TASK_ALWAYS_EAGER = env.celery_task_always_eager
 CELERY_TASK_EAGER_PROPAGATES = True
-# Задача подтверждается после выполнения: при падении воркера брокер передоставит её.
-CELERY_TASK_ACKS_LATE = True
 CELERY_WORKER_PREFETCH_MULTIPLIER = 1  # тяжёлые задачи: не набирать очередь на один воркер
 # С acks_late Redis передоставит неподтверждённое сообщение через visibility_timeout:
 # он должен быть больше жёсткого лимита задачи, иначе ещё живую попытку запустили бы второй раз.

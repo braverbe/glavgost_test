@@ -6,19 +6,16 @@
 
 from dataclasses import dataclass
 from datetime import UTC, date
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from enum import StrEnum
 from typing import Final
 
-from django.db.models import Count, DateField, DecimalField, QuerySet, Sum, Value
+from django.db.models import Count, DateField, QuerySet, Sum, Value
 from django.db.models.functions import Coalesce, TruncDay, TruncMonth, TruncWeek
 
 from apps.common.dates import date_range_q
+from apps.common.money import ZERO, money_expression_field, round_money
 from apps.orders.models import OrderItem, OrderStatus
-
-CENT: Final = Decimal("0.01")
-ZERO_MONEY: Final = Decimal("0.00")
-_MONEY: Final[DecimalField[Decimal, Decimal]] = DecimalField(max_digits=18, decimal_places=2)
 
 
 class TopProductsMetric(StrEnum):
@@ -88,7 +85,9 @@ def sold_items(filters: SalesFilter) -> QuerySet[OrderItem]:
 
 def get_sales_summary(filters: SalesFilter) -> SalesSummary:
     totals = sold_items(filters).aggregate(
-        total_revenue=Coalesce(Sum("total_price"), Value(ZERO_MONEY), output_field=_MONEY),
+        total_revenue=Coalesce(
+            Sum("total_price"), Value(ZERO), output_field=money_expression_field()
+        ),
         orders_count=Count("order", distinct=True),
         items_sold=Coalesce(Sum("quantity"), 0),
         customers_count=Count("order__customer", distinct=True),
@@ -100,7 +99,7 @@ def get_sales_summary(filters: SalesFilter) -> SalesSummary:
         orders_count=orders_count,
         items_sold=totals["items_sold"],
         customers_count=totals["customers_count"],
-        average_order_value=_money(revenue / orders_count) if orders_count else ZERO_MONEY,
+        average_order_value=round_money(revenue / orders_count) if orders_count else ZERO,
     )
 
 
@@ -192,7 +191,3 @@ def get_revenue_by_period(filters: SalesFilter, *, granularity: Granularity) -> 
         )
         for row in rows
     ]
-
-
-def _money(value: Decimal) -> Decimal:
-    return value.quantize(CENT, rounding=ROUND_HALF_UP)

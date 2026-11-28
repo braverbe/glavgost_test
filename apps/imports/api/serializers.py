@@ -1,3 +1,5 @@
+from typing import Any
+
 from rest_framework import serializers
 
 from apps.imports.models import FILE_NAME_MAX_LENGTH, ImportJob, ImportRowError
@@ -33,14 +35,18 @@ class ImportJobSerializer(serializers.ModelSerializer[ImportJob]):
 
 
 class ImportRowErrorSerializer(serializers.ModelSerializer[ImportRowError]):
-    # Поле называется как свойство Serializer.errors: это безопасно — метакласс DRF
-    # убирает объявленные поля из атрибутов класса, — но не очевидно для mypy.
-    errors = serializers.DictField(  # type: ignore[assignment]
-        child=serializers.ListField(child=serializers.CharField()),
-        help_text="Ошибки по полям: {поле: [сообщения]}.",
-    )
-
     class Meta:
         model = ImportRowError
         fields = ("row_number", "errors")
         read_only_fields = fields
+
+    def get_fields(self) -> dict[str, serializers.Field[Any, Any, Any, Any]]:
+        # Поле объявляется здесь, а не атрибутом класса: имя `errors` занято свойством
+        # Serializer.errors. Тип уточняется ради схемы OpenAPI.
+        fields = super().get_fields()
+        fields["errors"] = serializers.DictField(
+            child=serializers.ListField(child=serializers.CharField()),
+            read_only=True,
+            help_text="Ошибки по полям: {поле: [сообщения]}.",
+        )
+        return fields

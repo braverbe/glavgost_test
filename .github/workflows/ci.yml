@@ -1,8 +1,9 @@
 name: CI
 
+# PR проверяется один раз (pull_request); push — только в main, после слияния.
 on:
   push:
-    branches: ["**"]
+    branches: [main]
   pull_request:
 
 concurrency:
@@ -83,15 +84,18 @@ jobs:
         run: uv run python manage.py check --deploy --fail-level WARNING
 
   docker:
-    name: Docker image builds
+    name: Docker image builds (${{ matrix.target }})
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        target: [development, production]
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
       - uses: docker/build-push-action@v6
         with:
           context: .
-          target: production
+          target: ${{ matrix.target }}
           push: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=${{ matrix.target }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.target }}
