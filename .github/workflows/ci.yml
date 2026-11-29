@@ -1,8 +1,9 @@
 name: CI
 
+# PR проверяется один раз (pull_request); push — только в main, после слияния.
 on:
   push:
-    branches: ["**"]
+    branches: [main]
   pull_request:
 
 concurrency:
@@ -12,7 +13,7 @@ concurrency:
 env:
   UV_VERSION: "0.13.10"
   # Значения только для CI: settings валидируются при импорте, в том числе mypy-плагином.
-  SECRET_KEY: ci-secret-key
+  SECRET_KEY: ci-only-not-a-secret-key-0123456789-abcdefghijklmnopqrstuvwxyz
   DATABASE_URL: postgres://orders:orders@localhost:5432/orders
   CELERY_BROKER_URL: redis://localhost:6379/0
 
@@ -54,18 +55,47 @@ jobs:
       - run: uv sync --locked
       - name: Check that migrations are up to date
         run: uv run python manage.py makemigrations --check --dry-run
+      - name: Validate OpenAPI schema
+        run: uv run python manage.py spectacular --validate --fail-on-warn --file /dev/null
       - run: uv run pytest --cov --cov-report=term
 
-  docker:
-    name: Docker image builds
+  deploy-check:
+    name: Production settings (check --deploy)
     runs-on: ubuntu-latest
+    env:
+      DEBUG: "false"
+      ALLOWED_HOSTS: orders.example.com
+      CSRF_TRUSTED_ORIGINS: https://orders.example.com
+      SECURE_SSL_REDIRECT: "true"
+      SECURE_HSTS_SECONDS: "31536000"
+      SECURE_HSTS_INCLUDE_SUBDOMAINS: "true"
+      SECURE_HSTS_PRELOAD: "true"
+      SESSION_COOKIE_SECURE: "true"
+      CSRF_COOKIE_SECURE: "true"
+      USE_X_FORWARDED_PROTO: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Production configuration passes the deploy checklist
+        run: uv run python manage.py check --deploy --fail-level WARNING
+
+  docker:
+    name: Docker image builds (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        target: [development, production]
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
       - uses: docker/build-push-action@v6
         with:
           context: .
-          target: production
+          target: ${{ matrix.target }}
           push: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=${{ matrix.target }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.target }}

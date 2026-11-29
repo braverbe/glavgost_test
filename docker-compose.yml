@@ -7,11 +7,16 @@ x-app: &app
     target: development
   environment: &app-env
     DEBUG: "true"
-    SECRET_KEY: dev-secret-key-not-for-production
+    # Не секрет, но длинный: worker и beat работают с DEBUG=false, где короткий ключ запрещён.
+    SECRET_KEY: dev-only-not-a-secret-key-for-docker-compose-0123456789
     ALLOWED_HOSTS: "*"
     DATABASE_URL: postgres://orders:orders@db:5432/orders
     CELERY_BROKER_URL: redis://redis:6379/0
+    # Общие для процессов счётчики лимита загрузок (IMPORT_UPLOAD_RATE).
+    CACHE_URL: redis://redis:6379/1
     LOG_LEVEL: INFO
+    # Политика ошибок строк: IMPORT_ERROR_POLICY=abort_on_error docker compose up
+    IMPORT_ERROR_POLICY: ${IMPORT_ERROR_POLICY:-skip_invalid_rows}
   volumes:
     - .:/app
     - media:/var/app/media
@@ -70,6 +75,25 @@ services:
   worker:
     <<: *app
     command: ["celery", "-A", "config", "worker", "--loglevel=INFO", "--concurrency=2"]
+    environment:
+      <<: *app-env
+      # С DEBUG=true Django хранит текст последних 9000 SQL-запросов: в долгоживущем воркере
+      # с bulk-вставками это десятки мегабайт (замер: +70 МБ на импорте 500 000 строк).
+      DEBUG: "false"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  # Периодические задачи: восстановление зависших импортов (ADR-0008). Ровно один экземпляр.
+  beat:
+    <<: *app
+    command:
+      ["celery", "-A", "config", "beat", "--loglevel=INFO", "--schedule=/tmp/celerybeat-schedule"]
+    environment:
+      <<: *app-env
+      DEBUG: "false"
     depends_on:
       migrate:
         condition: service_completed_successfully

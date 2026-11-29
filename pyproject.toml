@@ -9,8 +9,10 @@ dependencies = [
     "dj-database-url>=3.1.2",
     "django>=5.2,<5.3",
     "django-filter>=26.2",
+    "django-stubs-ext>=5.2,<5.3",
     "djangorestframework>=3.18.3",
     "drf-spectacular>=0.30.0",
+    "drf-standardized-errors[openapi]>=0.16.0",
     "gunicorn>=27.0.1",
     "openpyxl>=3.1.5",
     "psycopg[binary]>=3.3.9",
@@ -40,6 +42,8 @@ package = false
 target-version = "py313"
 line-length = 100
 extend-exclude = ["**/migrations/*.py"]
+# Исключения действуют и когда pre-commit передаёт файлы явно.
+force-exclude = true
 
 [tool.ruff.lint]
 select = [
@@ -65,7 +69,8 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**/*.py" = ["S101", "S105", "S106"]  # assert и тестовые «секреты» в тестах допустимы
+# assert и тестовые «секреты» в тестах допустимы; naive datetime — так значения лежат в ячейках Excel
+"tests/**/*.py" = ["S101", "S105", "S106", "DTZ001"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["apps", "config", "tests"]
@@ -87,6 +92,11 @@ disallow_incomplete_defs = false
 module = ["dj_database_url.*", "django_filters.*", "drf_spectacular.*"]
 ignore_missing_imports = true
 
+[[tool.mypy.overrides]]
+# У django-filter нет типов: FilterSet для mypy — Any, наследоваться от него разрешаем явно.
+module = ["apps.common.filters", "apps.*.api.filters"]
+disallow_subclassing_any = false
+
 [tool.django-stubs]
 django_settings_module = "config.settings"
 
@@ -105,13 +115,27 @@ filterwarnings = [
 ]
 
 [tool.pytest_env]
-# Значения по умолчанию для тестов. skip_if_set — переменные, уже заданные в окружении
-# (CI, docker), имеют приоритет: так одни и те же тесты работают и локально, и в контейнере.
-SECRET_KEY = { value = "test-secret-key-not-for-production", skip_if_set = true }
+# Где находится инфраструктура, решает окружение (CI, docker) — skip_if_set.
 DATABASE_URL = { value = "postgres://orders:orders@localhost:5432/orders", skip_if_set = true }
 CELERY_BROKER_URL = { value = "redis://localhost:6379/0", skip_if_set = true }
-CELERY_TASK_ALWAYS_EAGER = "true"
+# Поведение приложения в тестах зафиксировано целиком: ни окружение хоста, ни .env не должны
+# его менять (например, IMPORT_ERROR_POLICY=abort_on_error в .env ломал бы тесты skip-политики).
+SECRET_KEY = "test-only-secret-key-0123456789-abcdefghijklmnopqrstuvwxyz"
 DEBUG = "false"
+CELERY_TASK_ALWAYS_EAGER = "true"
+IMPORT_ERROR_POLICY = "skip_invalid_rows"
+IMPORT_CHUNK_SIZE = "2000"
+IMPORT_MAX_FILE_SIZE_MB = "100"
+IMPORT_MAX_UNCOMPRESSED_MB = "2048"
+IMPORT_MAX_STORED_ERRORS = "1000"
+IMPORT_TASK_TIME_LIMIT_SECONDS = "7200"
+IMPORT_STALE_PENDING_SECONDS = "900"
+# Лимит загрузок выключен: счётчик живёт в кэше процесса и копился бы между тестами.
+IMPORT_UPLOAD_RATE = ""
+API_PAGE_SIZE = "50"
+API_MAX_PAGE_SIZE = "500"
+API_NUM_PROXIES = "0"
+CACHE_URL = { unset = true }
 
 # ---------------------------------------------------------------- coverage
 [tool.coverage.run]

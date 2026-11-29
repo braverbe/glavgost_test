@@ -60,8 +60,14 @@ COPY --from=builder /opt/venv /opt/venv
 COPY --chown=app:app . .
 USER app
 
-RUN SECRET_KEY=collectstatic-only DATABASE_URL=postgres://u:p@localhost/db \
+# Настоящие SECRET_KEY и DATABASE_URL при сборке не нужны: collectstatic не ходит в БД.
+RUN SECRET_KEY=build-only-collectstatic-key-0123456789-abcdefghijklmnop \
+    DATABASE_URL=postgres://u:p@localhost/db \
     python manage.py collectstatic --noinput
 
+# gunicorn берёт число воркеров из WEB_CONCURRENCY (обычно 2–4 на ядро).
+ENV WEB_CONCURRENCY=4
 EXPOSE 8000
-CMD ["gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "4", "--access-logfile", "-"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD ["python", "scripts/healthcheck.py"]
+CMD ["gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000", "--access-logfile", "-"]
